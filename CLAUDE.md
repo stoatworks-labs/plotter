@@ -37,7 +37,11 @@ the sheet, or any check's tolerance.
 ## Verify
 - Everything: `tools/verify.sh` (fresh universal build + shaders + the no-GL
   checks + every GL check at 320x180 AND 1280x720 + the negative controls +
-  `--pipe` + the sweep + a bench + the bundle + oxbow, ~3 min)
+  `--pipe` + the host step (`--diag`, and the card drawn three times an instant
+  = the same PNG as once) + the sweep + every GL check again on the software
+  renderer + a bench + the bundle + oxbow + the Arena presets, ~3 min).
+  `UNIVERSAL=dir` names the build directory (default `build-universal`; it is
+  deleted and rebuilt)
 - The browser demo's shaders are still the plugin's: `python3 demo/tools/check_shaders.py`
   (in verify.sh). The demo's CPU half (`demo/plugin.js`) is a hand port; only a reader checks it.
 - The shaders alone: `tools/check-shaders.sh build/pltest` (compiles with
@@ -51,14 +55,56 @@ the sheet, or any check's tolerance.
 - Pen changes = distinct pens: `./build/pltest --pens`
 - Ink stays, survives a resize, New Sheet clears it: `./build/pltest --persist`
 - A filled square through the detect passes is one closed stroke: `./build/pltest --trace`
-- Every check above FAILS on a perturbed plugin: `./build/pltest --negative`;
-  one perturbation by hand: `./build/pltest --perturb BITS --ink` (bits in `Machine.h`)
-- Every GL check takes `--size WxH`; CI runs them at 320x180
+- The host's habits (v0.1.1), GL: `--views` (150 frames drawn three times an
+  instant = drawn once: machine exactly, sheet to 1e-4, picture to a byte),
+  `--clock` (a millisecond host clock, voted in against a stated wall clock,
+  steps the pen one frame a frame, the change-over included), `--alpha` (Paper
+  Alpha has no channel over alpha under the carriage; other papers opaque),
+  `--glstate` (a dirtied host state, pixel buffers bound and not, comes back
+  after every kind of draw, 27 items, no GL error, and its blending stays out
+  of a byte-identical picture)
+- The constructor touches no disk and the log folder is made with mkdir(2)
+  through quotes: `./build/pltest --diag` (no GL; runs alone, because the log
+  opens once per process)
+- `--repeat N` (any render or check) draws every frame N times at one SetTime,
+  as Resolume draws its output, preview and thumbnails
+- Every check above FAILS on a perturbed plugin: `./build/pltest --negative`
+  (9; `--alpha` and `--diag` have no bit, v0.1.0's code failing them is their
+  proof); one perturbation by hand: `./build/pltest --perturb BITS --ink`
+  (bits in `Machine.h`; from v0.1.1 64 steps repeat draws, 128 steps the
+  clock's change-over across two clocks, 256 leaves the host's GL state)
+- Every GL check takes `--size WxH`; CI runs them at 320x180 (from v0.1.1 with
+  `--views --clock --alpha --glstate`, and `--diag` in the no-GPU step)
 - CI's renderer, on this Mac: `PLTEST_RENDERER=software ./build/pltest --persist --size 320x180`
   (Apple's software rasteriser; `verify.sh` runs every GL check on it)
 - No dead controls: `python3 tools/sweep.py` (`--size WxH`, `--jobs N`)
-- Render cost: `./build/pltest --bench` (720p, 1080p); `--bench-4k` adds 4K, once, by hand
+- Render cost: `./build/pltest --bench` (720p, 1080p, with a "second view ms"
+  column: each instant drawn twice); `--bench-4k` adds 4K, once, by hand; both
+  honour `--perturb`
 - What a host sees: `~/Projects/resolume/oxbow/build/oxbow probe build-universal/Plotter.bundle`
+- The Arena presets are current: verify.sh's "Arena presets" step runs the kit's
+  `arena_presets.py build . --check` (kit path overridable with `ARENA_PRESETS_KIT`;
+  skipped loudly without the backend checkout)
+
+## Arena presets
+- SW Plotter (`presets/arena/Video Effects/SW Plotter/`) has six, all Arena-only
+  (there is no Preset control): Draughtsman, Watch It Think, Stepper Staircase,
+  Neon Markers, Chasing Pen, Heavy Blots. Ledger `PL01`
+  (`arena_presets_embed(plotter_core … PL01)`).
+- **`presets/arena.json` is hand-written.** Edit it, then
+  `python3 ~/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py build <worktree>`
+  for `presets/arena/**.xml`, compiled in by `cmake/ArenaPresets.cmake`. Commit both:
+  the build only embeds the XML. Choices are by option NAME, looked up in
+  `presets/arena-schema.json`.
+- `keep`: Threshold, Detail, Mix, Opacity. New Sheet (an event) and the About
+  block are never carried. No preset chooses Paper Alpha.
+- `presets/arena-schema.json` is `arena_presets.py harvest <worktree>` against a
+  running Arena; redo it when a control changes. `check` and `shots` need Arena
+  restarted on the new build.
+- `source/ArenaPresets.{h,cpp}` and `cmake/ArenaPresets.cmake` are vendored by the
+  kit's `sync.sh`; edit the master. The constructor calls `installBundled`, which
+  writes only inside Arena/Avenue, once per process, and never deletes: keep preset
+  names stable once shipped.
 
 ## Notes
 - **Nothing is drawn.** The heavy ends of a stroke, the blot at every
@@ -75,6 +121,28 @@ the sheet, or any check's tolerance.
 - **The machine advances by real elapsed time from SetTime, frame-relative,
   in double.** Resolume's clock is ~500 million ms into a session; no float
   ever sees an absolute time, and no shader sees a time at all.
+- **Repeat draws:** Resolume draws every instant 2+ times at one SetTime. A
+  draw whose raw host time moved under `kRepeatSeconds` (0.0005) is a repeat,
+  judged before the unit vote: it calls `composite()` and steps nothing (pen,
+  ink, stabilise filter, Auto Sheet and idle timers, tracer), for up to
+  `kMaxRepeats` (8) in a row; more is a stopped clock and every draw counts.
+- **The frame the unit is settled on steps by the host's own frame**, never
+  `now - lastHostTime` across the wall and host clocks (v0.1.0 leapt 0.25 s).
+  The harness's declared clock never meets the vote: use `--clock`.
+- **`HostGLState`** (a class in `Plotter.cpp`) wraps InitGL, ProcessOpenGL and
+  DeInitGL: every ffglex `Scoped*` binding resets to 0 on exit rather than
+  restoring, and a texture allocation binds on the ACTIVE unit and so clears
+  the host's texture there. It saves the host's state on entry and restores it
+  on every return; blend, scissor, depth and cull off, unit 0 active, no pixel
+  buffer bound for the passes. `PassBuffer::Clear` restores the clear colour and
+  both framebuffers; the readback sets pack row length and skips to 0.
+- **Never call `diag::init` from the constructor**: InitGL calls it, and the
+  folder is made by mkdir(2), never a shell. The constructor touches no disk;
+  the one exception is the preset installer inside Arena/Avenue, whose logger
+  calls `diag::init` itself.
+- **Apple's software renderer does not repeat additive blending to the last
+  bit** run to run (~1e-7), so `--views` allows 1e-4 on the sheet and 1 byte on
+  the picture.
 - **The paper survives a resize** by being resampled into the new buffer
   (`PassBuffer::Swap`); `--persist` checks it texel by texel.
 - **The carriage parks at the carousel** (just off the top-left corner) and
@@ -100,13 +168,16 @@ the sheet, or any check's tolerance.
 
 ## Released
 - v0.1.0, 2026-09-24, at `github.com/stoatworks-labs/plotter`, with a user guide,
-  a browser demo and a project video.
-- **Never loaded into Resolume on macOS.** On Windows it has run in Resolume Arena 7.27.1 on software rendering (win-lab): the fleet gate's 9/9, all 19 controls live.
+  a browser demo and a project video. v0.1.1 next (the Arena presets and the host
+  fixes).
+- **In Resolume on macOS, only driven through REST**: v0.1.1 loaded in Arena 7.29,
+  all six presets listed and recalled exactly (`arena_presets.py check`) and drawn
+  as stills (`shots`), never checked moving. On Windows v0.1.0 ran in Resolume Arena 7.27.1 on software rendering (win-lab): the fleet gate's 9/9, all 19 controls live. v0.1.1 on Windows: WINDOWS_PENDING.
 - Footage has been seen through `--pipe` only (the project video).
 - `StoatworksAbout.h` and `ATTRIBUTIONS.md` are GENERATED by the backend's sync scripts;
   do not hand-edit them. The user guide is `docs/USER-GUIDE.md`, rendered to the site and
   `docs/USER-GUIDE.pdf` by the website's `build_guides.py`.
-- No OpenFX port, no factory presets.
+- No OpenFX port, no Preset control (the six presets are Arena-only).
 
 ## Browser demo
 
@@ -117,10 +188,15 @@ is committed is what is served. `demo/vendor/` is copied in by
 `~/Projects/infrastructure/stoatworks-backend/resolume-demo/sync.sh plotter`
 and is not a place to edit. Verify a deploy **by content, never by status
 code**: `curl -s 'https://plotter-demo.stoatworks-labs.com/?cb=1' | grep -o '<title>[^<]*'`.
+From v0.1.1 the page has the repeat guard, so a control touched while paused
+steps nothing (for up to 8 redraws in a row, as in the plugin); New Sheet tears
+off on the paused redraw itself, where the plugin waits for the next instant.
 
 ## Diagnostics
 
 `source/Diag.{h,cpp}` — log file only, no crash handler (this runs inside Resolume).
+The folder and file are made in InitGL (mkdir(2)), never by the constructor; the
+one exception is the preset installer's line inside Arena/Avenue.
 
     ~/Library/Logs/plotter/plotter.YYYY-MM-DD.log        (macOS)
     %LOCALAPPDATA%\plotter\logs\plotter.YYYY-MM-DD.log   (Windows)

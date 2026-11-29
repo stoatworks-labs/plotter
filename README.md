@@ -5,10 +5,14 @@
 > plugin class on a synthetic clock and checks the machine by the numbers: a stroke's timing
 > against the trapezoid's closed form, the ink along it against 1/speed, the strokes on the
 > sheet after t seconds against the planned schedule, a staircase against the step pitch, pen
-> changes against the pen count, and the sheet through a resize. Every one of those checks is
-> proved to fail on a plugin broken on purpose (see [Status](#status)). It's **never been
-> loaded into Resolume on macOS**; on Windows it's run in Resolume Arena 7.27.1, on software
-> rendering. Check it in your own rig before you trust it in front of an audience.
+> changes against the pen count, and the sheet through a resize; and, from v0.1.1, what a host
+> does to it: each moment drawn three times, Resolume's millisecond clock, and the host's
+> graphics state. Every one of those checks is proved to fail on a plugin broken on purpose
+> (see [Status](#status)). In Resolume on macOS it's only been driven through Arena's REST API:
+> v0.1.1 loads in Arena 7.29, and its six presets are listed, recalled exactly and drawn there
+> as stills on a test picture, never watched moving. On Windows v0.1.0 ran in Resolume Arena
+> 7.27.1, on software rendering; v0.1.1 on Windows: WINDOWS_PENDING. Check it in your own rig
+> before you trust it in front of an audience.
 
 A pen plotter drawing the clip, as an FFGL effect for [Resolume](https://resolume.com)
 Arena and Avenue. It traces the outlines in the current frame and draws
@@ -111,11 +115,77 @@ edge mask and walks it. On logos and line art it finds long clean strokes;
 on footage it finds a mess of short ones. That's what you get for pointing
 a plotter at video, and it's the look.
 
+## Presets in Resolume's preset menu
+
+From v0.1.1, Resolume's own preset menu (the dropdown at the top of the effect's
+panel) has six presets for SW Plotter. Plotter has no Preset control, so all six
+are Arena-only:
+
+- **Draughtsman**: the real A3 plotter the [user guide](docs/USER-GUIDE.md)
+  describes. 1.3 sheet heights a second, acceleration 8, a 0.03 s settle, the
+  four Technical pens on a fine nib, white paper, a sheet every 30 s, and no
+  carriage drawn.
+- **Watch It Think**: slow, 0.12 heights a second with a 0.25 s settle, the
+  carriage and the pen-up travel shown on cream paper, and no Auto Sheet, so the
+  sheet is kept.
+- **Stepper Staircase**: one black pen on a coarse step of 0.008 heights, so
+  every shallow diagonal is a staircase; white paper, a sheet every 60 s.
+- **Neon Markers**: eight Neon pens with a broad nib and a lower flow, on cream.
+- **Chasing Pen**: one black pen with Chase on, so every stroke comes from now,
+  on Ghost paper, a sheet every 10 s.
+- **Heavy Blots**: slow (0.25 heights a second), a 0.15 s settle, Flow 3.0 and a
+  10° Corner Angle, so the pen stops at nearly every vertex and the ink pools at
+  every stop; cream paper.
+
+`presets/arena.json` has the exact names and values; the
+[user guide](docs/USER-GUIDE.md) says what each control does.
+
+There's nothing to install: the first time Arena or Avenue loads Plotter, it
+writes them into `Documents/Resolume Arena/Presets/Video Effects/SW Plotter/`
+(Avenue's own folders in Avenue) before Resolume reads that folder. Loaded
+anywhere but Resolume, it writes nothing. No preset touches Threshold or Detail
+(the tracer's settings belong to the clip), Mix, New Sheet (a button, not a
+setting), the About block or Arena's Opacity, and none picks Paper Alpha, which is
+a decision about how the layer is set up: they use White, Cream or Ghost. Plotter
+only replaces a preset it wrote and you haven't changed: edit one and yours stays,
+delete one and it stays gone. Delete the `SW Plotter` folder to get them all back,
+or set `STOATWORKS_ARENA_PRESETS=off` to stop it writing anything.
+
 ## Status
 
-**v0.1.0, and still early days.** Verified by measurement on an M4 Max,
-macOS 26.4, 2026-09-24. Every check runs at 320×180 and 1280×720; every
-tolerance is derived and written down in [AGENTS.md](AGENTS.md).
+**v0.1.1, and still early days.** v0.1.0 came out on 24 September 2026. v0.1.1
+adds the presets above, and:
+
+- With Resolume's preview or thumbnails open, the pen keeps time. Resolume draws
+  each moment again for every view, and each draw used to move the pen: with two
+  views open it ran 1.25 times fast and a 30 s Auto Sheet came off at 24 s; with
+  three, 1.5 times and 20 s. A repeated draw now moves nothing.
+- The pen no longer jumps a quarter of a second of its drawing a few frames into
+  every session, when Resolume's clock takes over from the plugin's own.
+- On Paper Alpha, the carriage and the nib no longer leave bright fringes on the
+  layer below where they cross ink.
+- It hands Resolume back its graphics state after every frame, and Resolume's
+  blending can't get into the drawing.
+- Creating the effect no longer starts a shell: it took 3.9–4.1 ms and now takes
+  10–14 µs. The log folder is made when the effect starts drawing, and works with
+  an apostrophe or a quote in the path.
+- Nothing else about the picture changed: on White, Cream, Ghost and Clip paper,
+  still and moving, with Chase and Show Travel on, v0.1.1 renders byte for byte
+  what v0.1.0 did.
+
+**macOS, v0.1.1 in Resolume Arena 7.29**: Resolume has only driven it through
+its REST API. It loads, and every one of the six presets is listed under SW
+Plotter and recalls exactly the values `presets/arena.json` asks for, read back
+through the API. Each was drawn there as a still on a test picture; none was
+watched moving, so the pen's pace, and the fixes above, are proven by the
+harness, not in Resolume.
+
+Verified by measurement on an M4 Max: on macOS 26.4 for v0.1.0 (2026-09-24),
+and again for v0.1.1 on macOS 26.4.1 (2026-11-29), where `tools/verify.sh`
+passes against a fresh universal build, its oxbow host step and its Arena
+presets step included. Every GL check runs at 320×180 and 1280×720, and again on
+Apple's software renderer; every tolerance is derived and written down in
+[AGENTS.md](AGENTS.md).
 
 | Check | Result |
 | --- | --- |
@@ -126,18 +196,27 @@ tolerance is derived and written down in [AGENTS.md](AGENTS.md).
 | Pen changes | 8 strokes over 4 pens: **4** trips to the carousel with Optimise, 8 without, every stroke in its pen's colour to 0.00% |
 | Persistence | 30 idle frames leave the sheet byte for byte; a resize to 2× reproduces the bilinear blend of the old texels at 464,456 inked texels, worst 1.2e-7; New Sheet clears to exactly nothing |
 | End to end | a filled square through the plugin's own detect passes is one closed black stroke of perimeter 1.3047 against 1.3333 (±8%), and is drawn on the sheet |
-| Negative controls | all six checks **fail** on their perturbed plugin: infinite acceleration, a job every frame, no quantisation, no pen sorting, a resize that clears |
+| Three draws an instant | from v0.1.1: 150 frames at the defaults, each instant drawn three times as Resolume's views draw it, against drawn once: the same job clock, pen-down time, strokes, traces, tear-offs and picture, at both rasters and on the software renderer. v0.1.0 ran the job clock to 3.75 s against 2.50 and 794 bytes of the picture differed. `verify.sh` also renders the card both ways and compares the two PNGs byte for byte |
+| Resolume's clock | from v0.1.1: a millisecond host clock, voted in, drawn once and three times an instant, steps the pen one frame on every frame, the change-over frame included: **2.000 s** of job in 120 frames. v0.1.0's change-over stepped 0.2500 s, 2.233 s of job |
+| Paper Alpha | from v0.1.1: no channel over alpha anywhere under the carriage at five moments of a stroke (v0.1.0: 4 pixels, by up to 28/255); every other paper opaque |
+| Host GL state | from v0.1.1: a host state that is nobody's default (its own program, vertex array, buffer and textures on three units, blending, scissor, depth test and culling on, odd pixel-store values, and in a second run pixel buffers bound) comes back with all 27 items unchanged from InitGL, every kind of draw and DeInitGL, with no GL error, and 90 frames under it are byte-identical to 90 under a clean one. v0.1.0 changed 63 items, failed every draw with the host's pixel buffers bound, and 230,387 of 230,400 bytes differed under the host's blending |
+| Constructor | from v0.1.1: **10–14 µs**, nothing written (v0.1.0: 3.9–4.1 ms, a shell and a log written); the log folder is made through a path with an apostrophe and quotes in it |
+| Unchanged picture | v0.1.1 against v0.1.0 on White, Cream, Ghost and Clip paper, still and moving, Chase and Show Travel on: byte for byte |
+| Arena presets | from v0.1.1: the preset XML compiled in is what `presets/arena.json` says (the preset kit's `build . --check`) |
+| Negative controls | all nine checks **fail** on their perturbed plugin: infinite acceleration (twice), a job every frame, no quantisation, no pen sorting, a resize that clears, and from v0.1.1 a repeat draw that steps, a clock change-over taken across two clocks, and the host's GL state left unguarded. `--alpha` and the constructor check have no perturbed plugin: v0.1.0's code failing them is their proof |
 | Mutation | `-0.5` → `-0.6` in the nib's Gaussian: caught by `--trapezoid` at both rasters (−8.8% against 1%) |
 | No dead controls | all **19** swept parameters measurably change the picture |
 | In an FFGL host | `oxbow` reports `SW Plotter` / `PL01` / `effect`, instantiates it and renders 120 frames |
 | Binary | universal (`x86_64 arm64`), exports `plugMain`, ad-hoc signs |
-| Render cost | **0.19–0.21 / 0.20–0.22 / 0.53 ms** a frame at 720p / 1080p / 4K as shipped (the tracer runs once a job); **0.73–1.69 / 0.77–2.05 / 1.15 ms** with a trace forced every frame, of which the tracer — readback, trace, plan — is 0.59–1.44 / 0.64–1.72 / 0.98 ms. Ranges over two runs on a shared GPU: the readback stall is what moves |
+| Render cost | **0.19–0.21 / 0.20–0.22 / 0.53 ms** a frame at 720p / 1080p / 4K as shipped (the tracer runs once a job); **0.73–1.69 / 0.77–2.05 / 1.15 ms** with a trace forced every frame, of which the tracer — readback, trace, plan — is 0.59–1.44 / 0.64–1.72 / 0.98 ms. Ranges over two runs on a shared GPU: the readback stall is what moves. From v0.1.1 a second view of the same instant, as Resolume's preview draws it, costs **0.004 / 0.009 / 0.005 ms** (v0.1.0: 0.125 / 0.136 / 0.482) |
 
-**Not yet done:** it's never been loaded into Resolume on macOS. On Windows, in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24), the DLL of this source loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed.
+**Not yet done:** in Resolume on macOS it's only been driven through Arena's
+REST API (above); nobody has watched it draw in Arena's window or in a show. On Windows, v0.1.0 in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24): the DLL loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
 Footage has only been seen through `pltest --pipe` (the project video, on
 Resolume's bundled demo clips): on a dark ground the Source palette is a dark
 pen, because the stroke's colour is sampled at the edge, against the
-background. No OpenFX port, no factory presets. There's a
+background. No OpenFX port, and no Preset control: the six presets are only in
+Resolume's own menu. There's a
 [user guide](https://stoatworks-labs.com/software/plotter/guide/) and a
 [browser demo](https://plotter-demo.stoatworks-labs.com/), which is a port to a web page rather
 than the plugin. See [AGENTS.md](AGENTS.md) for what's assumed rather than
@@ -183,10 +262,22 @@ clock. The planner and the machine are plain C++ and need no GPU.
     ./build/pltest --pens                   pen changes
     ./build/pltest --persist                the sheet, and a resize
     ./build/pltest --trace                  through the detect passes
+    ./build/pltest --views                  an instant drawn three times moves nothing
+    ./build/pltest --clock                  Resolume's millisecond clock, voted in
+    ./build/pltest --alpha                  Paper Alpha under the carriage
+    ./build/pltest --glstate                the host's GL state, handed back
+    ./build/pltest --diag                   the constructor touches no disk
+    ./build/pltest --repeat 3 ...           any render or check, drawn as Resolume draws
     ./build/pltest --negative               every check can fail
-    ./build/pltest --bench                  720p and 1080p
+    ./build/pltest --bench                  720p and 1080p, and a second view
     python3 tools/sweep.py                  no control is silently dead
     tools/verify.sh                         all of it, plus a real host load
+
+The presets in Resolume's menu are written by hand in `presets/arena.json`.
+`arena_presets.py build .`, from the fleet's preset kit
+(stoatworks-backend/resolume-presets), turns that into the XML under
+`presets/arena/`, which is committed and compiled into the plugin, and
+`tools/verify.sh` checks it is current.
 
 <!-- attributions:start -->
 This project is built on other people's work — see [ATTRIBUTIONS.md](ATTRIBUTIONS.md).
