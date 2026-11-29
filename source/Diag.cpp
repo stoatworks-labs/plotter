@@ -1,5 +1,6 @@
 #include "Diag.h"
 
+#include <cstddef>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
@@ -7,6 +8,8 @@
 
 #if defined( _WIN32 )
 	#include <windows.h>
+#else
+	#include <sys/stat.h>
 #endif
 
 namespace plotter::diag
@@ -67,8 +70,19 @@ void createDirectories( const std::string& path )
 	}
 	CreateDirectoryA( path.c_str(), nullptr );
 #else
-	std::string command = "mkdir -p '" + path + "'";
-	(void)std::system( command.c_str() );
+	//mkdir(2), one level at a time. v0.1.0 ran `mkdir -p '<path>'` through
+	//std::system, which spawned a shell from the effect's constructor, and a
+	//path with a quote in it -- a home or log folder named O'Brien -- made no
+	//folder at all. `pltest --diag` checks.
+	std::string partial;
+	partial.reserve( path.size() );
+	for( std::size_t i = 0; i < path.size(); ++i )
+	{
+		partial += path[ i ];
+		if( path[ i ] == '/' && partial.size() > 1 )
+			(void)::mkdir( partial.c_str(), 0755 );
+	}
+	(void)::mkdir( path.c_str(), 0755 );
 #endif
 }
 

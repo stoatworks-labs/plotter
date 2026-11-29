@@ -68,6 +68,19 @@ public:
 	/// leaving the calibration to infer one.
 	void SetClockScaleForTest( double scale );
 
+	/// The wall clock, stated rather than read, so `pltest --clock` can vote a
+	/// Resolume-like millisecond clock in frame by frame. Negative -- the
+	/// default and the plugin's only mode -- reads the steady clock.
+	void SetWallForTest( double seconds )
+	{
+		wallForTest = seconds;
+	}
+	/// 0 until the host's unit is decided; then 1.0 (seconds) or 0.001 (ms).
+	double ClockScale() const
+	{
+		return clockScale;
+	}
+
 	/// Perturb bits (Machine.h). Always zero in the shipped plugin; the
 	/// negative controls set them to prove the checks can fail.
 	void SetPerturbForTest( unsigned bits )
@@ -165,6 +178,10 @@ public:
 	};
 
 private:
+	/// Step 7, and the whole of a repeat draw: the sheet, the ink, the travel
+	/// and the carriage over the chosen paper, straight into the host's
+	/// framebuffer at its own viewport, from whatever the buffers hold now.
+	void composite( const GLint hostViewport[ 4 ] );
 	/// Read the mask back, trace it, plan a job from where the carriage is.
 	void takeWork( int traceWidth, int traceHeight, float aspect, bool chase );
 	/// The machine's parameters from the controls.
@@ -228,6 +245,23 @@ private:
 	int secondsVotes    = 0;
 	int millisVotes     = 0;
 	int clockFrames     = 0;
+	double wallForTest  = -1.0;///< the test hook above; negative reads the steady clock
+
+	//---------------------------------------------------------------------
+	// Repeat draws. Resolume draws each instant two or more times -- its
+	// output, its preview, a thumbnail -- with SetTime repeating the same
+	// time. Everything here with memory is a simulation stepped in time or a
+	// buffer that accumulates: the machine, the sheet, the stabilise filter,
+	// the Auto Sheet and idle timers. v0.1.0 clamped the zero step up to the
+	// shortest frame, so every extra view moved the pen a quarter of a frame,
+	// inked the sheet again, stepped the filter and could ask the tracer for
+	// work: drawn twice an instant the pen ran 1.25 times fast and a 30 s
+	// sheet came off at 24, three times 1.5 and 20. A repeat now composites
+	// what the buffers hold and steps nothing (`pltest --views`).
+	//---------------------------------------------------------------------
+	double lastDrawRaw = -1.0; ///< host time of the last draw that stepped, raw
+	int repeatRun      = 0;    ///< repeats in a row; past kMaxRepeats the clock has stopped
+	bool haveFrame     = false;///< the buffers hold a finished frame to draw again
 
 	float params[ PT_COUNT ] = {};
 

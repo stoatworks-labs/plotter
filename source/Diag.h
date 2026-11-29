@@ -27,7 +27,10 @@
 namespace plotter::diag
 {
 
-/// Open the log file and record the plugin build, once per process.
+/// Open the log file and record the plugin build, once per process. Makes
+/// the log folder, so it touches the disk: call it from InitGL, never from
+/// the effect's constructor, which the host runs to scan and must take
+/// microseconds (`pltest --diag` checks both).
 void init();
 
 void info( const std::string& message );

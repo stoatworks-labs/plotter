@@ -406,8 +406,11 @@ void main()
 		float ringAlpha = ring * ( mode == 4 ? 1.0 : 0.85 );
 		result.rgb = mix( result.rgb, ringColour * ( mode == 4 ? 1.0 : 1.0 ), ringAlpha );
 		result.rgb = mix( result.rgb, CarriageInk, nib );
+		//Over, in alpha as in colour: the rgb above is premultiplied "over",
+		//so the alpha must be too. max() made it less than the colour where
+		//the ring or nib crossed half-inked paper, which is not premultiplied.
 		if( mode == 4 )
-			result.a = max( result.a, max( ringAlpha, nib ) );
+			result.a = mix( mix( result.a, 1.0, ringAlpha ), 1.0, nib );
 	}
 
 	fragColor = mix( source, result, MixAmount );

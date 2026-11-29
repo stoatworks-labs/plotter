@@ -23,6 +23,22 @@
                                         New Sheet clears it
         pltest --trace                  a filled square, through the plugin's
                                         own detect passes, is one closed stroke
+        pltest --views                  an instant drawn three times (Resolume's
+                                        output, preview, thumbnail) moves
+                                        nothing a draw once does not
+        pltest --clock                  a millisecond host clock voted in, as
+                                        Resolume's is, steps the pen one frame
+                                        a frame, the change-over included
+        pltest --alpha                  Paper Alpha's output is premultiplied
+                                        under the carriage; every other paper
+                                        is opaque
+        pltest --glstate                the host's GL state is handed back after
+                                        every kind of draw, and kept out of the
+                                        picture
+        pltest --diag                   the constructor touches no disk; the log
+                                        folder is made without a shell
+        pltest --repeat N ...           draw every frame N times at one host
+                                        time, for any render or check
         pltest --negative               every check above FAILS on a perturbed
                                         plugin
         pltest --bench                  ms/frame at 720p through 4K, the
@@ -57,6 +73,7 @@
 */
 
 #include "Controls.h"
+#include "Diag.h"
 #include "Machine.h"
 #include "Planner.h"
 #include "Plotter.h"
@@ -68,6 +85,8 @@
 #include <zlib.h>
 
 #include <csignal>
+#include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -76,6 +95,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -90,6 +110,15 @@ using namespace plotter;
 namespace
 {
 constexpr double kPi = 3.14159265358979323846;
+
+/// `--repeat N`: every frame is drawn N times at the same host time, as
+/// Resolume draws one instant for its output, its preview and a thumbnail.
+/// Every render through Session -- the picture, every check, --pipe -- obeys
+/// it, so any check can be asked whether it still holds under a host's
+/// repeats. 1, the default, is one draw a frame.
+int g_repeat = 1;
+/// --perturb for --bench, so the old behaviour can be timed beside the new.
+unsigned g_benchPerturb = 0;
 
 const char* verdict( bool ok )
 {
@@ -586,7 +615,10 @@ struct Session
 	bool render()
 	{
 		driveClock( plugin, frame++, fps );
-		return rig->render( plugin ) == FF_SUCCESS;
+		for( int draw = 0; draw < g_repeat; ++draw )
+			if( rig->render( plugin ) != FF_SUCCESS )
+				return false;
+		return true;
 	}
 	bool renderFrames( int n )
 	{
@@ -1633,6 +1665,794 @@ int runTraceCheck( const CheckArgs& args )
 }
 
 //---------------------------------------------------------------------------
+// --views
+//---------------------------------------------------------------------------
+// Resolume draws each instant two or more times -- its output, its preview,
+// a thumbnail -- and calls SetTime with the same time before each draw. This
+// plugin is a simulation stepped in time onto a sheet that only accumulates,
+// so a draw of an instant already drawn must move nothing: not the pen, not
+// the ink, not the temporal filter, not the Auto Sheet timer, and it must not
+// ask the tracer for work. v0.1.0 clamped the zero step up to the shortest
+// frame, 1/240 s, so every extra view moved the pen a quarter of a frame,
+// inked the sheet again and stepped the filter: drawn twice an instant the
+// pen ran 1.25 times fast and the 30 s sheet came off at 24, three times 1.5
+// and 20.
+//
+// The card at the defaults, 150 frames drawn once and 150 drawn three times
+// at each host time, compared on the sheet (every float), the machine (its
+// clock, its pen-down time, strokes, pen changes, where it is), the tracer's
+// calls, the sheets torn off and the picture (every byte); and with Auto
+// Sheet at 1.3 s, so a tear-off is in the comparison. The machine exactly; the
+// sheet within 1e-4 and the picture within a byte, because Apple's software
+// renderer (CI's) does not repeat its additive blending at the last bit.
+//---------------------------------------------------------------------------
+struct ViewRun
+{
+	std::vector< float > paper;
+	std::vector< unsigned char > picture;
+	double elapsed = 0.0, ink = 0.0;
+	long strokes = 0, changes = 0, traces = 0, sheets = 0;
+	Vec2 at{};
+};
+
+bool renderViews( const CheckArgs& args, int draws, int frames, const std::vector< std::string >& settings, ViewRun& out )
+{
+	Session s;
+	s.plugin.SetPerturbForTest( args.perturb );
+	if( !s.begin( args.width, args.height, buildCard( args.width, args.height ) ) )
+		return false;
+	for( const std::string& setting : settings )
+		if( !s.set( setting ) )
+			return false;
+	const int saved = g_repeat;
+	g_repeat        = draws;
+	const bool ok   = s.renderFrames( frames );
+	g_repeat        = saved;
+	s.paper( out.paper );
+	out.picture = s.output();
+	out.elapsed = s.plugin.GetMachine().JobElapsed();
+	out.ink     = s.plugin.GetMachine().InkSeconds();
+	out.strokes = s.plugin.GetMachine().StrokesCompleted();
+	out.changes = s.plugin.GetMachine().PenChangesMade();
+	out.at      = s.plugin.GetMachine().Position();
+	out.traces  = s.plugin.TraceCount();
+	out.sheets  = s.plugin.SheetCount();
+	s.end();
+	return ok;
+}
+
+int runViewsCheck( const CheckArgs& args )
+{
+	int failures = 0;
+	struct Case
+	{
+		const char* what;
+		std::vector< std::string > settings;
+	};
+	//The defaults; and Auto Sheet at 1.3 s, so the timer runs out inside the
+	//render and a tear-off is in the comparison too.
+	const Case cases[] = {
+		{ "the defaults", {} },
+		{ "Auto Sheet 1.3 s", { "Auto Sheet=0.05" } },
+	};
+	constexpr int kFrames = 150;
+	for( const Case& c : cases )
+	{
+		ViewRun once, thrice;
+		if( !renderViews( args, 1, kFrames, c.settings, once ) || !renderViews( args, 3, kFrames, c.settings, thrice ) )
+			return 1;
+		//The sheet within 1e-4 of absorbance and the picture within a byte:
+		//Apple's software renderer (CI's) does not repeat its blending at the
+		//last bit, and two renders drawn once each differ there by ~1e-7. A
+		//repeat that inks the paper again differs by the ink of a frame.
+		size_t paperDiff = 0, pictureDiff = 0;
+		double paperWorst = 0.0;
+		int pictureWorst  = 0;
+		for( size_t i = 0; i < std::min( once.paper.size(), thrice.paper.size() ); ++i )
+		{
+			const double d = std::fabs( static_cast< double >( once.paper[ i ] ) - thrice.paper[ i ] );
+			paperWorst     = std::max( paperWorst, d );
+			paperDiff += d > 1e-4 ? 1 : 0;
+		}
+		for( size_t i = 0; i < std::min( once.picture.size(), thrice.picture.size() ); ++i )
+		{
+			const int d  = std::abs( static_cast< int >( once.picture[ i ] ) - static_cast< int >( thrice.picture[ i ] ) );
+			pictureWorst = std::max( pictureWorst, d );
+			pictureDiff += d > 1 ? 1 : 0;
+		}
+		const bool ok = once.paper.size() == thrice.paper.size() && paperDiff == 0 && pictureDiff == 0 && once.elapsed == thrice.elapsed
+		                && once.ink == thrice.ink && once.strokes == thrice.strokes && once.changes == thrice.changes
+		                && once.at.x == thrice.at.x && once.at.y == thrice.at.y && once.traces == thrice.traces && once.sheets == thrice.sheets;
+		std::printf( "  %s, %d frames drawn once / three times an instant: sheet %zu of %zu floats differ by over 1e-4 (worst %.2g), "
+		             "picture %zu of %zu bytes by over 1 (worst %d); "
+		             "job clock %.4f / %.4f s, pen down %.4f / %.4f s, %ld / %ld strokes, %ld / %ld traces, %ld / %ld sheets torn off  %s\n",
+		             c.what, kFrames, paperDiff, once.paper.size(), paperWorst, pictureDiff, once.picture.size(), pictureWorst, once.elapsed,
+		             thrice.elapsed, once.ink,
+		             thrice.ink, once.strokes, thrice.strokes, once.traces, thrice.traces, once.sheets, thrice.sheets, verdict( ok ) );
+		failures += ok ? 0 : 1;
+	}
+	std::printf( failures == 0 ? "views: ok (a repeat draw moves nothing)\n" : "views: %d FAILED\n", failures );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --clock
+//---------------------------------------------------------------------------
+// Resolume's SetTime is in MILLISECONDS, about 499 million of them into a
+// session, and FFGL never says so. The plugin decides the unit by voting the
+// host's deltas against the wall clock over four frames and runs on the wall
+// clock until it has: wrong in origin, right in rate. On the frame the vote
+// settles the clock moves from the wall's time to the host's, and v0.1.0 took
+// that frame's step ACROSS the two clocks -- the host's time scaled less the
+// wall clock's, which is no duration at all -- clamped to kMaxFrame: the pen
+// leapt a quarter of a second of its job in one frame, a few frames into
+// every session. Every other check declares seconds (SetClockScaleForTest)
+// and never sees it.
+//
+// Here the unit is NOT declared. The wall clock is stated (SetWallForTest), a
+// 60th of a second a frame, the host's clock is milliseconds at an origin of
+// its own, a long slow job is planted, and the machine's own clock -- how far
+// into its job it is -- must step by one frame on every frame, the change-over
+// included. Twice: milliseconds a tenth of a second ahead of the wall clock,
+// drawn once a frame; and Resolume's measured origin with every instant drawn
+// three times a third of a millisecond apart, as its views are. Tolerance
+// 1e-6 s: a double at 5e8 ms resolves 6e-8 ms.
+//---------------------------------------------------------------------------
+int runClockCheck( const CheckArgs& args )
+{
+	int failures = 0;
+	const float aspect = static_cast< float >( args.width ) / args.height;
+	struct Case
+	{
+		const char* what;
+		double ahead;
+		int draws;
+	};
+	const Case cases[] = {
+		{ "ms, 0.1 s ahead of the wall clock, one draw an instant", 0.1, 1 },
+		{ "ms at Resolume's ~499 million, three draws an instant", 499000.0, 3 },
+	};
+	constexpr double kFrame = 1.0 / 60.0, kWall0 = 3.0;
+	for( const Case& c : cases )
+	{
+		Session s;
+		if( !beginCheck( s, args, { "Max Speed=0", "Pen Settle=0" } ) )
+			return 1;
+		//0.05 heights a second along most of the sheet: tens of seconds of job,
+		//so the machine is never idle inside two.
+		s.plugin.SetJobForTest( { straightStroke( 0.1f * aspect, 0.5f, 0.9f * aspect, 0.5f ) }, true );
+		double last = 0.0, worst = 0.0, switchStep = -1.0;
+		int switchFrame = -1;
+		for( int k = 0; k < 120; ++k )
+		{
+			const double wall = kWall0 + k * kFrame;
+			for( int d = 0; d < c.draws; ++d )
+			{
+				s.plugin.SetWallForTest( wall + d * 0.0003 );
+				s.plugin.SetTime( ( wall + c.ahead ) * 1000.0 );
+				if( s.rig->render( s.plugin ) != FF_SUCCESS )
+					return 1;
+			}
+			const double elapsed = s.plugin.GetMachine().JobElapsed();
+			if( switchFrame < 0 && s.plugin.ClockScale() != 0.0 )
+				switchFrame = k;
+			if( k > 0 )
+			{
+				const double step = elapsed - last;
+				worst             = std::max( worst, std::fabs( step - kFrame ) );
+				if( k == switchFrame )
+					switchStep = step;
+			}
+			last = elapsed;
+		}
+		const bool ok = s.plugin.ClockScale() == 0.001 && switchFrame > 0 && worst <= 1e-6;
+		std::printf( "  %s: unit %g from frame %d; that frame stepped the pen %.4f s, every frame within %.2e s of 1/60 (tolerance 1e-6), "
+		             "%.4f s of job in 120 frames  %s\n",
+		             c.what, s.plugin.ClockScale(), switchFrame, switchStep, worst, last, verdict( ok ) );
+		failures += ok ? 0 : 1;
+		s.end();
+	}
+	std::printf( failures == 0 ? "clock: ok\n" : "clock: %d FAILED\n", failures );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --alpha
+//---------------------------------------------------------------------------
+// An effect's output is PREMULTIPLIED, so no channel of a pixel may exceed its
+// alpha: one that does adds light into the layer below. Paper = Alpha is the
+// one mode whose output is not opaque -- ink over nothing, for the layer below
+// -- and the carriage is drawn over it, a ring and a nib dot, each a straight
+// colour at a coverage. v0.1.0 laid the colour on by the coverage but took
+// the LARGER of the two alphas rather than the "over" of them, so where the
+// ring's or the nib's soft edge crossed lighter ink the pixel carried more
+// colour than alpha: a glow round the carriage on the layer below.
+//
+// A red stroke drawn slowly under the carriage, Show Travel on, Paper Alpha,
+// over the card (which has a transparent hole): every output pixel at five
+// moments of the stroke, rgb <= a in bytes (exact: rounding to 8 bits is
+// monotone, so rgb <= a in float is rgb <= a in bytes), and a corner nothing
+// reaches transparent. Then the sheet is opaque, every pixel, in each other
+// Paper mode over the same keyed card: documented -- paper is not
+// transparent where the picture is -- and checked so it stays deliberate.
+//---------------------------------------------------------------------------
+int runAlphaCheck( const CheckArgs& args )
+{
+	int failures = 0;
+	const float aspect = static_cast< float >( args.width ) / args.height;
+	Session s;
+	s.plugin.SetPerturbForTest( args.perturb );
+	if( !s.begin( args.width, args.height, buildCard( args.width, args.height ) ) )
+		return 1;
+	for( const std::string& setting : { std::string( "Paper=4" ), std::string( "Show Carriage=1" ), std::string( "Show Travel=1" ),
+	                                    std::string( "Auto Sheet=0" ), "Max Speed=" + std::to_string( speedParam( 0.12f ) ) } )
+		if( !s.set( setting ) )
+			return 1;
+	s.plugin.SetJobForTest( { straightStroke( 0.35f * aspect, 0.45f, 0.75f * aspect, 0.55f, 1 ) }, true );
+
+	long worstCount = 0, inspected = 0;
+	int worstExcess = 0;
+	unsigned cornerAlpha = 0;
+	for( int checkpoint = 0; checkpoint < 5; ++checkpoint )
+	{
+		if( !s.renderFrames( checkpoint == 0 ? 90 : 30 ) )
+			return 1;
+		const std::vector< unsigned char > out = s.output();
+		long count = 0;
+		for( size_t i = 0; i < out.size(); i += 4 )
+		{
+			const int a      = out[ i + 3 ];
+			const int excess = std::max( { out[ i ], out[ i + 1 ], out[ i + 2 ] } ) - a;
+			if( excess > 0 )
+			{
+				++count;
+				worstExcess = std::max( worstExcess, excess );
+			}
+		}
+		inspected += static_cast< long >( out.size() / 4 );
+		worstCount = std::max( worstCount, count );
+		//Bottom-right: no ink, no travel, no carriage reaches it.
+		cornerAlpha = std::max( cornerAlpha, static_cast< unsigned >( out[ out.size() - 1 ] ) );
+	}
+	const bool premultiplied = worstCount == 0 && cornerAlpha == 0;
+	std::printf( "  Paper Alpha, a red stroke drawn under the carriage, five moments: at worst %ld pixels with a channel over alpha "
+	             "(by up to %d of 255), of %ld inspected; the empty corner's alpha %u  %s\n",
+	             worstCount, worstExcess, inspected, cornerAlpha, verdict( premultiplied ) );
+	failures += premultiplied ? 0 : 1;
+
+	long notOpaque = 0;
+	for( int paper = 0; paper < 4; ++paper )
+	{
+		s.set( "Paper=" + std::to_string( paper ) );
+		if( !s.render() )
+			return 1;
+		const std::vector< unsigned char > out = s.output();
+		for( size_t i = 3; i < out.size(); i += 4 )
+			notOpaque += out[ i ] != 255 ? 1 : 0;
+	}
+	const bool opaque = notOpaque == 0;
+	std::printf( "  White, Cream, Ghost and Clip paper over the keyed card: %ld pixels not opaque (the sheet is opaque by design)  %s\n", notOpaque,
+	             verdict( opaque ) );
+	failures += opaque ? 0 : 1;
+	s.end();
+
+	std::printf( failures == 0 ? "alpha: ok\n" : "alpha: %d FAILED\n", failures );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --glstate
+//---------------------------------------------------------------------------
+// FFGL wants the context handed back as it was handed over, and Resolume
+// draws the rest of the composition with whatever it finds. Every ffglex
+// Scoped* binding clears to 0 on exit rather than restoring, so v0.1.0 handed
+// back program 0, vertex array 0, array buffer 0, texture 0 on units 0 and 1
+// and unit 0 active; left the clear colour at transparent black on every
+// frame that allocated or tore a sheet off, the pack alignment at 1 on every
+// frame that traced, and the read framebuffer on the draw one; and drew its
+// passes under whatever blending, scissor, depth test and culling it was
+// handed -- with a host's blending on, the copy pass blended this frame into
+// the last and the sheet onto the host's frame.
+//
+// The host's state here is nobody's default: its own program, vertex array,
+// buffer, textures on units 0, 1 and 3 with unit 3 active, a read framebuffer
+// of its own, blending on, an odd viewport, clear colour, pack and unpack
+// alignment and pack row length, scissor, depth test, culling, and pixel-pack
+// and pixel-unpack buffers bound (a readback into a bound pack buffer writes
+// into the host's buffer instead, and an allocation from a bound unpack
+// buffer reads the host's). Every kind of draw is made under it -- InitGL;
+// the first frame, which allocates and traces; a steady frame; a repeat;
+// New Sheet; an input resize, which reallocates and resamples the sheet;
+// Alpha paper with Show Travel; DeInitGL -- and the state compared after
+// each, with no GL error. Then 90 frames of the card under the host's state
+// (its framebuffer and viewport the whole output) must be byte-identical to
+// 90 under a clean one.
+//---------------------------------------------------------------------------
+struct GlSnapshot
+{
+	GLint drawFramebuffer = 0, readFramebuffer = 0, viewport[ 4 ] = {}, program = 0, vertexArray = 0, arrayBuffer = 0, activeUnit = 0,
+	      texture[ 4 ] = {}, blendFunc[ 4 ] = {}, blendEquation[ 2 ] = {}, packAlignment = 0, unpackAlignment = 0, packRowLength = 0,
+	      packBuffer = 0, unpackBuffer = 0, scissorBox[ 4 ] = {};
+	GLfloat clear[ 4 ] = {};
+	GLboolean blend = GL_FALSE, scissor = GL_FALSE, depth = GL_FALSE, cull = GL_FALSE, mask[ 4 ] = {};
+
+	static GlSnapshot Read()
+	{
+		GlSnapshot s;
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &s.drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &s.readFramebuffer );
+		glGetIntegerv( GL_VIEWPORT, s.viewport );
+		glGetIntegerv( GL_CURRENT_PROGRAM, &s.program );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &s.vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &s.arrayBuffer );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &s.activeUnit );
+		for( int unit = 0; unit < 4; ++unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &s.texture[ unit ] );
+		}
+		glActiveTexture( static_cast< GLenum >( s.activeUnit ) );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &s.blendFunc[ 0 ] );
+		glGetIntegerv( GL_BLEND_DST_RGB, &s.blendFunc[ 1 ] );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &s.blendFunc[ 2 ] );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &s.blendFunc[ 3 ] );
+		glGetIntegerv( GL_BLEND_EQUATION_RGB, &s.blendEquation[ 0 ] );
+		glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &s.blendEquation[ 1 ] );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &s.packAlignment );
+		glGetIntegerv( GL_UNPACK_ALIGNMENT, &s.unpackAlignment );
+		glGetIntegerv( GL_PACK_ROW_LENGTH, &s.packRowLength );
+		glGetIntegerv( GL_PIXEL_PACK_BUFFER_BINDING, &s.packBuffer );
+		glGetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &s.unpackBuffer );
+		glGetIntegerv( GL_SCISSOR_BOX, s.scissorBox );
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, s.clear );
+		s.blend   = glIsEnabled( GL_BLEND );
+		s.scissor = glIsEnabled( GL_SCISSOR_TEST );
+		s.depth   = glIsEnabled( GL_DEPTH_TEST );
+		s.cull    = glIsEnabled( GL_CULL_FACE );
+		glGetBooleanv( GL_COLOR_WRITEMASK, s.mask );
+		return s;
+	}
+};
+
+constexpr int kGlStateItems = 27;
+
+int compareGlState( const char* when, const GlSnapshot& a, const GlSnapshot& b, GLenum error )
+{
+	int changed = 0;
+	std::string names;
+	auto item = [ & ]( bool same, const char* name ) {
+		if( same )
+			return;
+		++changed;
+		names += std::string( " " ) + name;
+	};
+	auto same4 = []( const auto* x, const auto* y ) { return x[ 0 ] == y[ 0 ] && x[ 1 ] == y[ 1 ] && x[ 2 ] == y[ 2 ] && x[ 3 ] == y[ 3 ]; };
+	item( a.drawFramebuffer == b.drawFramebuffer, "draw-framebuffer" );
+	item( a.readFramebuffer == b.readFramebuffer, "read-framebuffer" );
+	item( same4( a.viewport, b.viewport ), "viewport" );
+	item( a.program == b.program, "program" );
+	item( a.vertexArray == b.vertexArray, "vertex-array" );
+	item( a.arrayBuffer == b.arrayBuffer, "array-buffer" );
+	item( a.activeUnit == b.activeUnit, "active-unit" );
+	item( a.texture[ 0 ] == b.texture[ 0 ], "unit-0-texture" );
+	item( a.texture[ 1 ] == b.texture[ 1 ], "unit-1-texture" );
+	item( a.texture[ 2 ] == b.texture[ 2 ], "unit-2-texture" );
+	item( a.texture[ 3 ] == b.texture[ 3 ], "unit-3-texture" );
+	item( a.blend == b.blend, "blend" );
+	item( same4( a.blendFunc, b.blendFunc ), "blend-func" );
+	item( a.blendEquation[ 0 ] == b.blendEquation[ 0 ] && a.blendEquation[ 1 ] == b.blendEquation[ 1 ], "blend-equation" );
+	item( same4( a.clear, b.clear ), "clear-colour" );
+	item( a.packAlignment == b.packAlignment, "pack-alignment" );
+	item( a.unpackAlignment == b.unpackAlignment, "unpack-alignment" );
+	item( a.packRowLength == b.packRowLength, "pack-row-length" );
+	item( a.packBuffer == b.packBuffer, "pixel-pack-buffer" );
+	item( a.unpackBuffer == b.unpackBuffer, "pixel-unpack-buffer" );
+	item( a.scissor == b.scissor, "scissor" );
+	item( same4( a.scissorBox, b.scissorBox ), "scissor-box" );
+	item( a.depth == b.depth, "depth-test" );
+	item( a.cull == b.cull, "cull-face" );
+	item( same4( a.mask, b.mask ), "colour-mask" );
+	item( error == GL_NO_ERROR, "a-GL-error" );
+	const bool ok = changed == 0;
+	std::printf( "  %-52s %2d of %d state items changed%s  %s\n", when, changed, kGlStateItems, ok ? "" : ( ":" + names ).c_str(), verdict( ok ) );
+	return changed;
+}
+
+GLuint compileStage( GLenum kind, const char* text )
+{
+	const GLuint shader = glCreateShader( kind );
+	glShaderSource( shader, 1, &text, nullptr );
+	glCompileShader( shader );
+	GLint ok = GL_FALSE;
+	glGetShaderiv( shader, GL_COMPILE_STATUS, &ok );
+	if( ok == GL_TRUE )
+		return shader;
+	glDeleteShader( shader );
+	return 0;
+}
+
+/// A host program of its own, so "the program" is something other than 0.
+GLuint buildHostProgram()
+{
+	const GLuint vs = compileStage( GL_VERTEX_SHADER, "#version 410 core\nvoid main() { gl_Position = vec4( 0.0 ); }\n" );
+	const GLuint fs = compileStage( GL_FRAGMENT_SHADER, "#version 410 core\nout vec4 c;\nvoid main() { c = vec4( 1.0 ); }\n" );
+	if( vs == 0 || fs == 0 )
+		return 0;
+	const GLuint program = glCreateProgram();
+	glAttachShader( program, vs );
+	glAttachShader( program, fs );
+	glLinkProgram( program );
+	glDeleteShader( vs );
+	glDeleteShader( fs );
+	GLint ok = GL_FALSE;
+	glGetProgramiv( program, GL_LINK_STATUS, &ok );
+	return ok == GL_TRUE ? program : 0;
+}
+
+int runGLStateCheck( const CheckArgs& args )
+{
+	const int kW = args.width, kH = args.height;
+	const int kSmallW = std::max( 16, kW * 4 / 5 ), kSmallH = std::max( 9, kH * 4 / 5 );
+	int failures = 0;
+
+	//Everything the harness needs, made under a clean state first.
+	const std::vector< unsigned char > card  = buildCard( kW, kH );
+	const std::vector< unsigned char > small = buildCard( kSmallW, kSmallH );
+	const GLuint source      = makeTexture( kW, kH, card.data() );
+	const GLuint sourceSmall = makeTexture( kSmallW, kSmallH, small.data() );
+	const GLuint outputTex   = makeTexture( kW, kH, nullptr );
+	const GLuint outputFBO   = makeFramebuffer( outputTex );
+	const GLuint readTex     = makeTexture( 16, 16, nullptr );
+	const GLuint readFBO     = makeFramebuffer( readTex );
+	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+	const GLuint hostTex0 = makeTexture( 4, 4, nullptr );
+	const GLuint hostTex1 = makeTexture( 4, 4, nullptr );
+	const GLuint hostTex3 = makeTexture( 4, 4, nullptr );
+	GLuint hostArray = 0, hostBuffer = 0, packBuffer = 0, unpackBuffer = 0;
+	glGenVertexArrays( 1, &hostArray );
+	glGenBuffers( 1, &hostBuffer );
+	glGenBuffers( 1, &packBuffer );
+	glGenBuffers( 1, &unpackBuffer );
+	const float someVertices[ 4 ] = {};
+	glBindBuffer( GL_ARRAY_BUFFER, hostBuffer );
+	glBufferData( GL_ARRAY_BUFFER, sizeof( someVertices ), someVertices, GL_STATIC_DRAW );
+	glBindBuffer( GL_ARRAY_BUFFER, 0 );
+	glBindBuffer( GL_PIXEL_PACK_BUFFER, packBuffer );
+	glBufferData( GL_PIXEL_PACK_BUFFER, 64, nullptr, GL_STREAM_READ );
+	glBindBuffer( GL_PIXEL_PACK_BUFFER, 0 );
+	glBindBuffer( GL_PIXEL_UNPACK_BUFFER, unpackBuffer );
+	glBufferData( GL_PIXEL_UNPACK_BUFFER, 64, nullptr, GL_STREAM_DRAW );
+	glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+	const GLuint hostProgram = buildHostProgram();
+	if( hostProgram == 0 )
+	{
+		std::printf( "  the host's own program did not link  FAILED\n" );
+		return 1;
+	}
+
+	auto hostState = [ & ]( int vx, int vy, int vw, int vh, bool buffers ) {
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, outputFBO );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, readFBO );
+		glViewport( vx, vy, vw, vh );
+		glUseProgram( hostProgram );
+		glBindVertexArray( hostArray );
+		glBindBuffer( GL_ARRAY_BUFFER, hostBuffer );
+		glActiveTexture( GL_TEXTURE0 );
+		glBindTexture( GL_TEXTURE_2D, hostTex0 );
+		glActiveTexture( GL_TEXTURE1 );
+		glBindTexture( GL_TEXTURE_2D, hostTex1 );
+		glActiveTexture( GL_TEXTURE2 );
+		glBindTexture( GL_TEXTURE_2D, 0 );
+		glActiveTexture( GL_TEXTURE3 );
+		glBindTexture( GL_TEXTURE_2D, hostTex3 );
+		glEnable( GL_BLEND );
+		glBlendFuncSeparate( GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_ALPHA );
+		glBlendEquation( GL_FUNC_ADD );
+		glClearColor( 0.1f, 0.2f, 0.3f, 0.4f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 2 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 8 );
+		glPixelStorei( GL_PACK_ROW_LENGTH, buffers ? 7 : 0 );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, buffers ? packBuffer : 0 );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, buffers ? unpackBuffer : 0 );
+		glEnable( GL_SCISSOR_TEST );
+		glScissor( vx, vy, vw, vh );
+		glEnable( GL_DEPTH_TEST );
+		glEnable( GL_CULL_FACE );
+	};
+	auto cleanState = [ & ]() {
+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
+		glUseProgram( 0 );
+		glBindVertexArray( 0 );
+		glBindBuffer( GL_ARRAY_BUFFER, 0 );
+		for( int unit = 3; unit >= 0; --unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glBindTexture( GL_TEXTURE_2D, 0 );
+		}
+		glDisable( GL_BLEND );
+		glBlendFunc( GL_ONE, GL_ZERO );
+		glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
+		glPixelStorei( GL_PACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_UNPACK_ALIGNMENT, 4 );
+		glPixelStorei( GL_PACK_ROW_LENGTH, 0 );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, 0 );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_DEPTH_TEST );
+		glDisable( GL_CULL_FACE );
+	};
+
+	FFGLTextureStruct input        = {};
+	FFGLTextureStruct* inputs[ 1 ] = { &input };
+	auto feed                      = [ & ]( GLuint texture, int w, int h ) {
+		input.Width = input.HardwareWidth = static_cast< FFUInt32 >( w );
+		input.Height = input.HardwareHeight = static_cast< FFUInt32 >( h );
+		input.Handle                        = texture;
+	};
+	ProcessOpenGLStruct process = {};
+	process.numInputTextures    = 1;
+	process.inputTextures       = inputs;
+	process.HostFBO             = outputFBO;
+	FFGLViewportStruct viewport = { 0, 0, static_cast< FFUInt32 >( kW ), static_cast< FFUInt32 >( kH ) };
+
+	//-------------------------------------------------------------------
+	// The state, item by item. Twice: under the host's state as above; and
+	// with pixel-pack and pixel-unpack buffers of its own bound and a pack
+	// row length of 7 on top of it, where a plugin that reads back or
+	// allocates through them without unbinding them first fails outright.
+	//-------------------------------------------------------------------
+	int changed  = 0;
+	auto sequence = [ & ]( bool buffers ) {
+		std::printf( buffers ? "  -- and again with the host's pixel-pack and pixel-unpack buffers bound, pack row length 7\n"
+		                     : "  -- under the host's state: its program, vertex array, buffer, textures on units 0, 1 and 3 (3 active), read\n"
+		                       "     framebuffer, blending, viewport, clear colour, alignments, scissor, depth test, culling\n" );
+		while( glGetError() != GL_NO_ERROR )
+		{
+		}
+		Plotter plugin;
+		plugin.SetPerturbForTest( args.perturb );
+		plugin.SetClockScaleForTest( 1.0 );
+		const unsigned int newSheet = findParameter( plugin, "New Sheet" );
+
+		hostState( 3, 5, kW - 7, kH - 9, buffers );
+		GlSnapshot before      = GlSnapshot::Read();
+		const bool initialised = plugin.InitGL( &viewport ) == FF_SUCCESS;
+		GLenum error           = glGetError();
+		changed += compareGlState( "InitGL", before, GlSnapshot::Read(), error );
+		if( !initialised )
+		{
+			std::printf( "  InitGL failed under the host's state  FAILED\n" );
+			++failures;
+			return;
+		}
+		struct Step
+		{
+			const char* name;
+			int frame;
+			std::function< void() > before;
+		};
+		const Step steps[] = {
+			{ "frame 0 (allocates, clears, traces)", 0, [ & ]() { feed( source, kW, kH ); } },
+			{ "frame 1", 1, [ & ]() {} },
+			{ "frame 1 again (a repeat draw)", 1, [ & ]() {} },
+			{ "frame 2 (New Sheet: the paper cleared)", 2, [ & ]() { press( plugin, newSheet ); } },
+			{ "frame 3 (input resized: reallocates, resamples)", 3, [ & ]() { feed( sourceSmall, kSmallW, kSmallH ); } },
+			{ "frame 4 (Paper Alpha, Show Travel)", 4, [ & ]() {
+				 plugin.SetFloatParameter( Plotter::PT_PAPER, 4.0f );
+				 plugin.SetFloatParameter( Plotter::PT_SHOW_TRAVEL, 1.0f );
+			 } },
+			{ "frame 30 (traces again after the idle wait)", 30, [ & ]() {} },
+		};
+		int failedDraws = 0;
+		for( const Step& step : steps )
+		{
+			step.before();
+			plugin.SetTime( step.frame / 60.0 );
+			hostState( 3, 5, kW - 7, kH - 9, buffers );
+			before          = GlSnapshot::Read();
+			const bool drew = plugin.ProcessOpenGL( &process ) == FF_SUCCESS;
+			error           = glGetError();
+			changed += compareGlState( step.name, before, GlSnapshot::Read(), error );
+			failedDraws += drew ? 0 : 1;
+		}
+		if( failedDraws > 0 )
+		{
+			std::printf( "  ProcessOpenGL FAILED on %d of the %zu draws  FAILED\n", failedDraws, sizeof( steps ) / sizeof( steps[ 0 ] ) );
+			++failures;
+		}
+		hostState( 3, 5, kW - 7, kH - 9, buffers );
+		before = GlSnapshot::Read();
+		plugin.DeInitGL();
+		error = glGetError();
+		changed += compareGlState( "DeInitGL", before, GlSnapshot::Read(), error );
+	};
+	sequence( false );
+	sequence( true );
+	failures += changed > 0 ? 1 : 0;
+
+	//-------------------------------------------------------------------
+	// The picture: the host's state must not reach it.
+	//-------------------------------------------------------------------
+	auto render = [ & ]( bool underHost ) {
+		cleanState();
+		std::vector< unsigned char > pixels( static_cast< size_t >( kW ) * kH * 4 );
+		Plotter plugin;
+		plugin.SetPerturbForTest( args.perturb );
+		plugin.SetClockScaleForTest( 1.0 );
+		if( plugin.InitGL( &viewport ) != FF_SUCCESS )
+			return pixels;
+		feed( source, kW, kH );
+		for( int frame = 0; frame < 90; ++frame )
+		{
+			if( underHost )
+				hostState( 0, 0, kW, kH, false );
+			else
+			{
+				cleanState();
+				glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+				glViewport( 0, 0, kW, kH );
+			}
+			glClear( GL_COLOR_BUFFER_BIT );
+			plugin.SetTime( frame / 60.0 );
+			plugin.ProcessOpenGL( &process );
+		}
+		cleanState();
+		glBindFramebuffer( GL_FRAMEBUFFER, outputFBO );
+		glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+		glReadPixels( 0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data() );
+		plugin.DeInitGL();
+		cleanState();
+		return pixels;
+	};
+	const std::vector< unsigned char > plain     = render( false );
+	const std::vector< unsigned char > underHost = render( true );
+	size_t differing = 0;
+	int worst        = 0;
+	for( size_t i = 0; i < plain.size(); ++i )
+	{
+		const int d = std::abs( static_cast< int >( plain[ i ] ) - static_cast< int >( underHost[ i ] ) );
+		differing += d != 0 ? 1 : 0;
+		worst = std::max( worst, d );
+	}
+	const bool same = differing == 0;
+	std::printf( "  90 frames of the card under the host's state (blending, scissor, depth, culling on) against a clean one: "
+	             "%zu of %zu bytes differ, worst by %d  %s\n",
+	             differing, plain.size(), worst, verdict( same ) );
+	failures += same ? 0 : 1;
+
+	glDeleteProgram( hostProgram );
+	const GLuint buffers[] = { hostBuffer, packBuffer, unpackBuffer };
+	glDeleteBuffers( 3, buffers );
+	glDeleteVertexArrays( 1, &hostArray );
+	const GLuint textures[] = { source, sourceSmall, outputTex, readTex, hostTex0, hostTex1, hostTex3 };
+	glDeleteTextures( static_cast< GLsizei >( sizeof( textures ) / sizeof( textures[ 0 ] ) ), textures );
+	glDeleteFramebuffers( 1, &outputFBO );
+	glDeleteFramebuffers( 1, &readFBO );
+	cleanState();
+
+	if( failures == 0 )
+		std::printf( "glstate: ok, the host's state handed back after every draw (%d items each), and a host's blending kept out of a "
+		             "byte-identical picture\n",
+		             kGlStateItems );
+	else
+		std::printf( "glstate: %d FAILED (%d state items changed in all)\n", failures, changed );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
+// --diag: the constructor touches no disk, and the log folder is made
+// without a shell, quotes and all.
+//
+// v0.1.0's constructor called diag::init(), which ran std::system( "mkdir -p
+// '<path>'" ): a shell spawned inside the host from the first constructor in
+// the process -- Arena 7.29 builds one instance while it deinitialises another
+// on a different thread, and the SDK's prototype is deleted mid-instantiateGL
+// if the constructor is slow -- and a quote anywhere in the path (a home
+// folder called O'Brien) closed the quoted word early, so the folder was never
+// made and the one line the log exists for, which shader would not compile,
+// went nowhere. Now the constructor touches nothing and InitGL makes the
+// folder with mkdir(2).
+//
+// Run in a process of its own, before anything else constructs a Plotter:
+// diag::init() happens once per process. The first constructor is pointed at
+// a plain folder, which must stay empty; then the log is opened, as InitGL
+// opens it, on a folder whose path holds an apostrophe and double quotes,
+// which must be made and hold the line written. The constructor's time is
+// reported, not asserted: a time is a property of the machine.
+//---------------------------------------------------------------------------
+bool folderIsEmpty( const std::string& path )
+{
+	DIR* dir = opendir( path.c_str() );
+	if( dir == nullptr )
+		return false;
+	bool empty = true;
+	while( const dirent* entry = readdir( dir ) )
+		if( std::strcmp( entry->d_name, "." ) != 0 && std::strcmp( entry->d_name, ".." ) != 0 )
+			empty = false;
+	closedir( dir );
+	return empty;
+}
+
+void removeTree( const std::string& path )
+{
+	if( DIR* dir = opendir( path.c_str() ) )
+	{
+		while( const dirent* entry = readdir( dir ) )
+		{
+			if( std::strcmp( entry->d_name, "." ) == 0 || std::strcmp( entry->d_name, ".." ) == 0 )
+				continue;
+			removeTree( path + "/" + entry->d_name );
+		}
+		closedir( dir );
+		rmdir( path.c_str() );
+	}
+	else
+		unlink( path.c_str() );
+}
+
+int runDiagCheck()
+{
+	int failures = 0;
+	const char* const tmp = std::getenv( "TMPDIR" );
+	std::string base      = std::string( tmp != nullptr && *tmp != '\0' ? tmp : "/tmp" );
+	if( base.back() != '/' )
+		base += '/';
+	base += "pltest-diag-XXXXXX";
+	if( mkdtemp( base.data() ) == nullptr )
+	{
+		std::fprintf( stderr, "could not make a scratch folder under %s\n", base.c_str() );
+		return 1;
+	}
+	const std::string plain  = base + "/constructor/plotter";
+	const std::string quoted = base + "/O'Brien's \"logs\"/plotter";
+
+	//libc loads the time-zone database on the first localtime() in a process;
+	//a host has long since paid that, so it is paid here rather than charged
+	//to the plugin.
+	{
+		const std::time_t now = std::time( nullptr );
+		std::tm local {};
+		localtime_r( &now, &local );
+	}
+
+	//The first constructor in the process, as Arena's first instance is.
+	setenv( "PLOTTER_LOG_DIR", plain.c_str(), 1 );
+	const auto before = std::chrono::steady_clock::now();
+	{
+		Plotter plugin;
+	}
+	const double micros = std::chrono::duration< double, std::micro >( std::chrono::steady_clock::now() - before ).count();
+	const bool untouched = folderIsEmpty( base );
+	std::printf( "  the first constructor and destructor: %.0f us, %s  %s\n", micros,
+	             untouched ? "the disk left alone" : "WROTE TO DISK (a log folder and file)", verdict( untouched ) );
+	failures += untouched ? 0 : 1;
+
+	//What InitGL does first.
+	setenv( "PLOTTER_LOG_DIR", quoted.c_str(), 1 );
+	plotter::diag::init();
+	plotter::diag::info( "pltest --diag probe" );
+	std::ifstream log( plotter::diag::logPath() );
+	std::stringstream text;
+	text << log.rdbuf();
+	struct stat info
+	{
+	};
+	const bool made    = ::stat( quoted.c_str(), &info ) == 0 && S_ISDIR( info.st_mode );
+	const bool written = made && text.str().find( "pltest --diag probe" ) != std::string::npos;
+	std::printf( "  the log opened as InitGL opens it, in a folder whose path holds an apostrophe and double quotes: %s  %s\n",
+	             written ? "made, and holds the line written" : ( made ? "made, but the line is not in it" : "NOT MADE" ), verdict( written ) );
+	failures += written ? 0 : 1;
+
+	removeTree( base );
+	unsetenv( "PLOTTER_LOG_DIR" );
+	if( failures == 0 )
+		std::printf( "diag: ok, the first constructor took %.0f us and touched no disk; InitGL's log folder made through quotes\n", micros );
+	else
+		std::printf( "diag: %d FAILED\n", failures );
+	return failures;
+}
+
+//---------------------------------------------------------------------------
 // --negative: every check FAILS on the perturbation built to break it.
 //---------------------------------------------------------------------------
 int runNegative( CheckArgs args )
@@ -1651,6 +2471,9 @@ int runNegative( CheckArgs args )
 		{ "steps", kPerturbNoQuantise, "Step Size ignored: a slope, not a staircase", runStepsCheck },
 		{ "pens", kPerturbNoPenSort, "Optimise ignores the pen: the carousel is visited nearly every stroke", runPensCheck },
 		{ "persist", kPerturbResizeClears, "a resize clears the sheet", runPersistCheck },
+		{ "views", kPerturbStepRepeats, "a repeat draw stepped by the shortest frame, as v0.1.0 did", runViewsCheck },
+		{ "clock", kPerturbClockAcrossSwitch, "the unit's change-over frame stepped across the wall and host clocks", runClockCheck },
+		{ "glstate", kPerturbLeakGLState, "the host's GL state neither guarded nor put back", runGLStateCheck },
 	};
 	int failures = 0;
 	args.quiet = true;
@@ -1686,19 +2509,23 @@ int runBench( int frames, double fps, bool with4k )
 		sizes.push_back( { "3840x2160", 3840, 2160 } );
 
 	std::printf( "%d frames each, after a 20-frame warm-up, glFinish both sides, default controls, the test card.\n", frames );
-	std::printf( "Two passes: as shipped (the tracer runs once a job, so almost never), and with a trace forced\n"
-	             "every frame, which is the tracer's share -- readback, trace, plan -- in the worst case.\n\n" );
-	std::printf( "resolution   ms/frame   of which CPU   | traced every frame: ms/frame   tracer ms   samples/frame\n" );
+	std::printf( "As shipped (the tracer runs once a job, so almost never); each instant drawn twice, as Resolume's preview draws it\n"
+	             "(the second view's cost); and a trace forced every frame, the tracer's share in the worst case.\n\n" );
+	std::printf( "resolution   ms/frame   of which CPU   second view ms   | traced every frame: ms/frame   tracer ms   samples/frame\n" );
 
 	for( const Size& size : sizes )
 	{
-		double ms[ 2 ] = { 0.0, 0.0 }, cpu[ 2 ] = { 0.0, 0.0 }, trace = 0.0;
+		double ms[ 3 ] = { 0.0, 0.0, 0.0 }, cpu[ 3 ] = { 0.0, 0.0, 0.0 }, trace = 0.0;
 		size_t samples = 0;
-		for( int pass = 0; pass < 2; ++pass )
+		const int savedRepeat = g_repeat;
+		for( int pass = 0; pass < 3; ++pass )
 		{
+			//Pass 2 draws every instant twice; what it costs over pass 0 is
+			//what a second view of the same instant costs.
+			g_repeat = pass == 2 ? 2 : 1;
 			Session s;
 			s.fps = fps;
-			s.plugin.SetPerturbForTest( pass == 1 ? kPerturbRetraceEachFrame : 0 );
+			s.plugin.SetPerturbForTest( ( pass == 1 ? kPerturbRetraceEachFrame : 0u ) | g_benchPerturb );
 			if( !s.begin( size.width, size.height, buildCard( size.width, size.height ) ) )
 				return 1;
 			s.renderFrames( 20 );
@@ -1724,8 +2551,9 @@ int runBench( int frames, double fps, bool with4k )
 				trace /= std::max( traces, 1L );
 			s.end();
 		}
-		std::printf( "%s   %7.3f    %7.3f        |                     %7.3f     %7.3f     %6zu\n", size.name, ms[ 0 ], cpu[ 0 ] / frames,
-		             ms[ 1 ], trace, samples / static_cast< size_t >( frames ) );
+		g_repeat = savedRepeat;
+		std::printf( "%s   %7.3f    %7.3f        %7.3f          |                     %7.3f     %7.3f     %6zu\n", size.name, ms[ 0 ],
+		             cpu[ 0 ] / frames, ms[ 2 ] - ms[ 0 ], ms[ 1 ], trace, samples / static_cast< size_t >( frames ) );
 	}
 	return 0;
 }
@@ -2002,6 +2830,13 @@ void usage()
 		"  --pens            pen changes = distinct pens with Optimise, more without\n"
 		"  --persist         ink stays, survives a resize, and New Sheet clears it\n"
 		"  --trace           a filled square through the detect passes is one closed stroke\n"
+		"  --views           an instant drawn three times moves nothing a draw once does not\n"
+		"  --clock           a millisecond host clock voted in steps the pen one frame a frame\n"
+		"  --alpha           Paper Alpha is premultiplied under the carriage; other papers are opaque\n"
+		"  --glstate         the host's GL state is handed back after every kind of draw\n"
+		"  --diag            the constructor touches no disk; the log folder is made without a shell\n"
+		"  --repeat N        draw every frame N times at the same host time, as Resolume draws\n"
+		"                    its output, preview and thumbnails (default 1); any render or check\n"
 		"  --negative        every check above FAILS on a perturbed plugin\n"
 		"  --perturb BITS    run any check on a perturbed plugin (bits in Machine.h)\n"
 		"  --bench           time ProcessOpenGL at 720p and 1080p; --bench-4k adds 4K\n"
@@ -2022,6 +2857,7 @@ int main( int argc, char** argv )
 	bool motion = false, verbose = false;
 	bool wantList = false, wantNames = false, wantPlan = false, wantTrapezoid = false, wantInk = false, wantBudget = false;
 	bool wantSteps = false, wantPens = false, wantPersist = false, wantTrace = false, wantNegative = false;
+	bool wantViews = false, wantClock = false, wantAlpha = false, wantGLState = false, wantDiag = false;
 	bool wantBench = false, with4k = false, wantPipe = false;
 	unsigned perturb = 0;
 	int failRenderAt = -1;
@@ -2096,6 +2932,18 @@ int main( int argc, char** argv )
 			wantPersist = true;
 		else if( argument == "--trace" )
 			wantTrace = true;
+		else if( argument == "--views" )
+			wantViews = true;
+		else if( argument == "--clock" )
+			wantClock = true;
+		else if( argument == "--alpha" )
+			wantAlpha = true;
+		else if( argument == "--glstate" )
+			wantGLState = true;
+		else if( argument == "--diag" )
+			wantDiag = true;
+		else if( argument == "--repeat" && hasNext )
+			g_repeat = std::atoi( argv[ ++i ] );
 		else if( argument == "--negative" )
 			wantNegative = true;
 		else if( argument == "--bench" )
@@ -2116,11 +2964,16 @@ int main( int argc, char** argv )
 		}
 	}
 
-	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 )
+	if( width <= 0 || height <= 0 || frames <= 0 || fps <= 0.0 || g_repeat <= 0 )
 	{
-		std::fprintf( stderr, "size, frames and fps must all be positive\n" );
+		std::fprintf( stderr, "size, frames, fps and repeat must all be positive\n" );
 		return 2;
 	}
+
+	//First of all, before anything in this process constructs a Plotter: the
+	//first construction is the one being checked.
+	if( wantDiag )
+		return runDiagCheck() == 0 ? 0 : 1;
 
 	//The checks that need no GPU, answered before a context is made -- which
 	//also means they run on a machine where making one fails.
@@ -2168,7 +3021,8 @@ int main( int argc, char** argv )
 		result = runPipe( width, height, fps, scriptPath, settings, failRenderAt );
 	else if( wantNegative )
 		result = runNegative( args );
-	else if( wantTrapezoid || wantInk || wantBudget || wantSteps || wantPens || wantPersist || wantTrace )
+	else if( wantTrapezoid || wantInk || wantBudget || wantSteps || wantPens || wantPersist || wantTrace || wantViews || wantClock || wantAlpha
+	         || wantGLState )
 	{
 		int failures = 0;
 		if( wantTrapezoid )
@@ -2185,10 +3039,21 @@ int main( int argc, char** argv )
 			failures += runPersistCheck( args );
 		if( wantTrace )
 			failures += runTraceCheck( args );
+		if( wantViews )
+			failures += runViewsCheck( args );
+		if( wantClock )
+			failures += runClockCheck( args );
+		if( wantAlpha )
+			failures += runAlphaCheck( args );
+		if( wantGLState )
+			failures += runGLStateCheck( args );
 		result = failures == 0 ? 0 : 1;
 	}
 	else if( wantBench )
-		result = runBench( std::max( frames, 30 ), fps, with4k );
+	{
+		g_benchPerturb = perturb;
+		result         = runBench( std::max( frames, 30 ), fps, with4k );
+	}
 	else
 	{
 		Session s;

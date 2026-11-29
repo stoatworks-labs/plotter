@@ -1,0 +1,159 @@
+{
+  "SW Plotter": {
+    "uid": "PL01",
+    "kind": "effect",
+    "harvested_from": "Arena 7.29.0",
+    "params": [
+      {
+        "name": "Opacity",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0,
+        "drywet": true
+      },
+      {
+        "name": "Max Speed",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6736000180244446
+      },
+      {
+        "name": "Acceleration",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6962000131607056
+      },
+      {
+        "name": "Pen Settle",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.1599999964237213
+      },
+      {
+        "name": "Step Size",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.1770000010728836
+      },
+      {
+        "name": "Corner Angle",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.4706000089645386
+      },
+      {
+        "name": "Pens",
+        "type": "range",
+        "min": 1.0,
+        "max": 8.0,
+        "default": 4.0
+      },
+      {
+        "name": "Pen Width",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.31869998574256897
+      },
+      {
+        "name": "Flow",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.6000000238418579
+      },
+      {
+        "name": "Palette",
+        "type": "choice",
+        "options": [
+          "Technical",
+          "Black",
+          "Neon",
+          "Source"
+        ],
+        "default": "Technical",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0
+        ],
+        "default_value": 0.0
+      },
+      {
+        "name": "Optimise",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Threshold",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5
+      },
+      {
+        "name": "Detail",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.20000000298023224
+      },
+      {
+        "name": "Chase",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Auto Sheet",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 0.5963000059127808
+      },
+      {
+        "name": "Paper",
+        "type": "choice",
+        "options": [
+          "White",
+          "Cream",
+          "Ghost",
+          "Clip",
+          "Alpha"
+        ],
+        "default": "Ghost",
+        "values": [
+          0.0,
+          1.0,
+          2.0,
+          3.0,
+          4.0
+        ],
+        "default_value": 2.0
+      },
+      {
+        "name": "Show Carriage",
+        "type": "bool",
+        "default": true
+      },
+      {
+        "name": "Show Travel",
+        "type": "bool",
+        "default": false
+      },
+      {
+        "name": "Mix",
+        "type": "range",
+        "min": 0.0,
+        "max": 1.0,
+        "default": 1.0
+      }
+    ]
+  }
+}

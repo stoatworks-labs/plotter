@@ -38,12 +38,14 @@ jobs:
       - name: The checks that need no GPU
         # A hosted macOS runner has no accelerated GL context, so these are the
         # checks that run there: the planner against its closed forms, the
-        # machine's clock and grid, the pen sorting, and the parameter names --
-        # all plain C++ with no GL in them. The shader check needs glslc, which
+        # machine's clock and grid, the pen sorting, the parameter names, and
+        # the constructor touching no disk (--diag) -- all plain C++ with no GL
+        # in them. The shader check needs glslc, which
         # the runner does not have; it still greps for reserved words and
         # exits 3 for "compile skipped", which is not a failure.
         run: |
           ./build/pltest --names --plan
+          ./build/pltest --diag
           tools/check-shaders.sh build/pltest || [ $? -eq 3 ]
 
       - name: The checks that need a GPU
@@ -56,6 +58,7 @@ jobs:
         run: |
           ./build/pltest --trapezoid --ink --steps --pens --persist --trace --size 320x180
           ./build/pltest --budget --size 320x180
+          ./build/pltest --views --clock --alpha --glstate --size 320x180
           ./build/pltest --negative --size 320x180
 
       # Uploading is not only for the artefact. This repo has no package

@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<Preset name="Heavy Blots" uniqueId="PL01" className="SW Plotter">
+  <versionInfo name="Resolume Arena" majorVersion="7" minorVersion="29" microVersion="0" revision="33052"/>
+  <RenderPass name="SW Plotter" type="DryWetEffect" uniqueTypeId="PL01" uniqueId="3022058898849" baseType="DryWetEffect">
+    <Params name="Params">
+    </Params>
+    <RenderPass name="SW Plotter" type="FFGLEffect" uniqueTypeId="PL01" uniqueId="5251015711334" baseType="Effect" dwType="Effect">
+      <Params name="Params">
+        <ParamRange name="Max Speed" T="DOUBLE" default="0.6736000180244446" value="0.4363">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Acceleration" T="DOUBLE" default="0.6962000131607056" value="0.3925">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Pen Settle" T="DOUBLE" default="0.1599999964237213" value="0.3">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Step Size" T="DOUBLE" default="0.1770000010728836" value="0.177">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Corner Angle" T="DOUBLE" default="0.4706000089645386" value="0.0588">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Pens" T="DOUBLE" default="4" value="4">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Pen Width" T="DOUBLE" default="0.31869998574256897" value="0.3187">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamRange name="Flow" T="DOUBLE" default="0.6000000238418579" value="0.717">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Palette" T="FLOAT" default="0" value="0" storeChoices="0"/>
+        <Param name="Optimise" T="BOOL" default="1" value="1"/>
+        <Param name="Chase" T="BOOL" default="0" value="0"/>
+        <ParamRange name="Auto Sheet" T="DOUBLE" default="0.5963000059127808" value="0.7178">
+          <PhaseSourceStatic name="PhaseSourceStatic"/>
+        </ParamRange>
+        <ParamChoice name="Paper" T="FLOAT" default="2" value="1" storeChoices="0"/>
+        <Param name="Show Carriage" T="BOOL" default="1" value="1"/>
+        <Param name="Show Travel" T="BOOL" default="0" value="0"/>
+      </Params>
+      <FFGLPlugin name="FFGLPlugin" uniqueId="PL01"/>
+    </RenderPass>
+  </RenderPass>
+</Preset>

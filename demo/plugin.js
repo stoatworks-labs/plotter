@@ -465,8 +465,11 @@ void main()
 		float ringAlpha = ring * ( mode == 4 ? 1.0 : 0.85 );
 		result.rgb = mix( result.rgb, ringColour * ( mode == 4 ? 1.0 : 1.0 ), ringAlpha );
 		result.rgb = mix( result.rgb, CarriageInk, nib );
+		//Over, in alpha as in colour: the rgb above is premultiplied "over",
+		//so the alpha must be too. max() made it less than the colour where
+		//the ring or nib crossed half-inked paper, which is not premultiplied.
 		if( mode == 4 )
-			result.a = max( result.a, max( ringAlpha, nib ) );
+			result.a = mix( mix( result.a, 1.0, ringAlpha ), 1.0, nib );
 	}
 
 	fragColor = mix( source, result, MixAmount );
@@ -1742,6 +1745,12 @@ const kMaxFrame = 0.25;
 /// How often an idle machine (a blank clip) asks the tracer again.
 const kIdleRetrySeconds = 0.25;
 
+/// Plotter.cpp: a draw whose clock moved by less than this is the same
+/// instant drawn again, and more than kMaxRepeats in a row is a stopped clock.
+/// The page redraws the paused instant whenever a control changes.
+const kRepeatSeconds = 0.0005;
+const kMaxRepeats = 8;
+
 const PALETTE_COUNT = 4;
 const PAPER_COUNT = 5;
 
@@ -1801,6 +1810,8 @@ function createRenderer(gl, quad) {
   let sheetCount = 0;
   let lastTime = null;
   let lastDetail = null;
+  let repeatRun = 0;
+  let haveFrame = false;
 
   // InitGL.
   machine.reset();
@@ -1868,6 +1879,40 @@ function createRenderer(gl, quad) {
     telemetry.traceMillis = performance.now() - start;
   }
 
+  /// The sheet over the chosen paper, from whatever the buffers hold now:
+  /// Plotter::composite, and the whole of a repeat draw. The kit bound the
+  /// canvas and set the viewport before calling render, and several
+  /// framebuffers of other sizes have been bound since.
+  function composite(p, width, height) {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, width, height);
+    gl.disable(gl.BLEND);
+
+    const aspect = ink.height > 0 ? ink.width / ink.height : 1.0;
+    const paper = clamp(Math.round(p('paper')), 0, PAPER_COUNT - 1);
+    const colour = paperColour(paper);
+    const carriage = machine.position;
+    const penInk = machine.ink;
+
+    compositeShader.use();
+    bindTexture(gl, 0, copyBuffer.texture);
+    bindTexture(gl, 1, ink.texture);
+    compositeShader.setSampler('CopyTexture', 0);
+    compositeShader.setSampler('PaperTexture', 1);
+    compositeShader.set('PaperMode', paper);
+    compositeShader.set('PaperColour', colour[0], colour[1], colour[2]);
+    compositeShader.set('Ghost', kGhostLevel);
+    compositeShader.set('MixAmount', p('mix'));
+    compositeShader.set('Aspect', aspect);
+    compositeShader.set('ShowCarriage', p('showCarriage') >= 0.5 ? 1.0 : 0.0);
+    compositeShader.set('CarriagePos', carriage.x, carriage.y);
+    compositeShader.set('CarriageRadius', kCarriageRadius);
+    compositeShader.set('NibSigma', penWidthFromParam(p('penWidth')));
+    compositeShader.set('CarriageInk', penInk[0], penInk[1], penInk[2]);
+    compositeShader.set('PenDown', machine.penDown ? 1.0 : 0.0);
+    quad.draw();
+  }
+
   rendererInstance = {
     /// The event: a press is remembered until the next frame.
     newSheet() {
@@ -1882,9 +1927,37 @@ function createRenderer(gl, quad) {
       // the frame delta from it, clamped. That delta is what the machine
       // advances by.
       //------------------------------------------------------------------
+      // The same instant again: nothing steps, the sheet is composited again
+      // with the controls read live. In v0.1.0 every redraw of a paused
+      // page (any control touched) stepped the machine by kMinFrame.
+      if (lastTime !== null && haveFrame && time - lastTime >= 0.0 && time - lastTime < kRepeatSeconds) {
+        repeatRun += 1;
+        if (repeatRun <= kMaxRepeats) {
+          // The page's own difference: New Sheet is a button that redraws
+          // the paused instant, and a paused page has no next instant to
+          // defer the press to, so the sheet is torn off here. It takes no
+          // time. In a host the press waits for the next frame.
+          if (newSheetPending) {
+            ink.clear();
+            machine.clear();
+            sheetSeconds = 0.0;
+            idleSeconds = 0.0;
+            newSheetPending = false;
+            sheetCount += 1;
+            telemetry.sheets = sheetCount;
+            telemetry.sheetSeconds = sheetSeconds;
+          }
+          composite(p, width, height);
+          return;
+        }
+      } else {
+        repeatRun = 0;
+      }
+
       let frameSeconds = 1.0 / 60.0;
       if (lastTime !== null) frameSeconds = clamp(time - lastTime, kMinFrame, kMaxFrame);
       lastTime = time;
+      haveFrame = false;
 
       const aspect = width / height;
 
@@ -2026,36 +2099,10 @@ function createRenderer(gl, quad) {
       }, aspect);
 
       //------------------------------------------------------------------
-      // 7. Composite, straight to the canvas. The kit bound it and set the
-      //    viewport before calling us, and several framebuffers of other
-      //    sizes have been bound since.
+      // 7. Composite, straight to the canvas.
       //------------------------------------------------------------------
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      gl.viewport(0, 0, width, height);
-      gl.disable(gl.BLEND);
-
-      const paper = clamp(Math.round(p('paper')), 0, PAPER_COUNT - 1);
-      const colour = paperColour(paper);
-      const carriage = machine.position;
-      const penInk = machine.ink;
-
-      compositeShader.use();
-      bindTexture(gl, 0, copyBuffer.texture);
-      bindTexture(gl, 1, ink.texture);
-      compositeShader.setSampler('CopyTexture', 0);
-      compositeShader.setSampler('PaperTexture', 1);
-      compositeShader.set('PaperMode', paper);
-      compositeShader.set('PaperColour', colour[0], colour[1], colour[2]);
-      compositeShader.set('Ghost', kGhostLevel);
-      compositeShader.set('MixAmount', p('mix'));
-      compositeShader.set('Aspect', aspect);
-      compositeShader.set('ShowCarriage', p('showCarriage') >= 0.5 ? 1.0 : 0.0);
-      compositeShader.set('CarriagePos', carriage.x, carriage.y);
-      compositeShader.set('CarriageRadius', kCarriageRadius);
-      compositeShader.set('NibSigma', nibSigma);
-      compositeShader.set('CarriageInk', penInk[0], penInk[1], penInk[2]);
-      compositeShader.set('PenDown', machine.penDown ? 1.0 : 0.0);
-      quad.draw();
+      composite(p, width, height);
+      haveFrame = true;
 
       // What the line under the canvas reports.
       telemetry.sheetSeconds = sheetSeconds;
@@ -2207,7 +2254,7 @@ const demo = mountDemo({
   differences: [
     'The CPU half of this plugin is a PORT, not the plugin’s own code. Plotter is not a shader: it is a GPU edge detector, a synchronous readback, and then galvo’s contour tracer, a planner that turns strokes into trapezoidal motion blocks with junction speeds, a machine that advances through those blocks by real elapsed time and quantises to the step grid, and the paper’s bookkeeping — Tracer.cpp, Planner.cpp, Machine.cpp, Controls.cpp and the CPU side of render/Ink.cpp. All of it is ported here function for function, because without it the page would have nothing to draw. Nothing checks a port but a reader; the repository’s pltest --plan, --trapezoid, --ink, --budget, --steps, --pens, --persist and --trace check the C++ and have never heard of this page.',
     'The GPU half is not a port. The detect chain, the ink pass and the composite are the plugin’s own GLSL, and demo/tools/check_shaders.py fails the repository’s verify script if a character of any of the nine pieces drifts — the ink pass is assembled from three of them at run time, here as in the plugin.',
-    'The machine runs on this page’s clock, advanced by the real time between renders through the plugin’s own clamp of 1/240 to 1/4 s, so the drawing accumulates as it does in a host. Pause stops the machine; Step advances it one sixtieth of a second; Restart restarts the clip’s clock and not the sheet. The sheet is torn off by New Sheet — the plugin’s FF_TYPE_EVENT, a button here — or by Auto Sheet. The unit vote the plugin runs against Resolume’s millisecond clock never runs here, because the page declares seconds, as the repository’s harness does.',
+    'The machine runs on this page’s clock, advanced by the real time between renders through the plugin’s own clamp of 1/240 to 1/4 s, so the drawing accumulates as it does in a host. Pause stops the machine; Step advances it one sixtieth of a second; Restart restarts the clip’s clock and not the sheet. A redraw of the paused instant (a control touched) is the plugin’s repeat draw, as Resolume’s preview is: it composites the sheet again with the controls read live and steps nothing, until nine in a row, which the plugin reads as a stopped clock and steps. The sheet is torn off by New Sheet — the plugin’s FF_TYPE_EVENT, a button here — or by Auto Sheet; the page tears it off on the paused redraw itself, where the plugin waits for the next instant. The unit vote the plugin runs against Resolume’s millisecond clock never runs here, because the page declares seconds, as the repository’s harness does.',
     'The paper is a float buffer only where WebGL2 allows one. The plugin’s paper is RGBA32F, and it measured why: a half-float paper loses ink on every add, 0.8% low on a long stroke and 2.9% on a short one. Here the paper is RGBA32F when the browser offers EXT_float_blend and OES_texture_float_linear, and RGBA16F — carrying exactly that bias — when it does not; the line under the canvas says which. Without EXT_color_buffer_float at all the page refuses to start rather than accumulate ink into eight bits.',
     'The page traces at the plugin’s own fixed trace width of 320 and reads the gradient-and-colour buffer back with readPixels only when the machine asks for work, which stalls the pipeline exactly where the plugin’s glReadPixels does. The two stabilise buffers are RGBA8 here rather than RGBA16F, because WebGL2 will not read a float framebuffer as bytes; the bytes the tracer thresholds and the strokes are coloured from are the same bytes in both. What is coarser here is the stabilised gradient the temporal filter feeds back to itself.',
     'Pens is FF_TYPE_INTEGER in the plugin, 1 to 8. The kit has no integer control, so it is a dropdown of its eight values.',

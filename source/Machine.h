@@ -63,6 +63,9 @@ enum PerturbBits : unsigned
 	kPerturbResizeClears   = 1u << 3, ///< a resize clears the paper instead of resampling it
 	kPerturbNoPenSort      = 1u << 4, ///< Optimise orders by distance only, pens interleaved
 	kPerturbNoStopAtCorner = 1u << 5, ///< every junction is the cruise speed
+	kPerturbStepRepeats    = 1u << 6, ///< a repeat draw of one instant is stepped by the shortest frame, as v0.1.0 did
+	kPerturbClockAcrossSwitch = 1u << 7, ///< the frame the clock unit is settled steps across the wall and host clocks
+	kPerturbLeakGLState    = 1u << 8, ///< the host's GL state is neither guarded nor put back
 };
 
 class Machine

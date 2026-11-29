@@ -1,0 +1,134 @@
+{
+  "SW Plotter": {
+    "kind": "effect",
+    "uid": "PL01",
+    "keep": [
+      "Threshold",
+      "Detail",
+      "Mix",
+      "Opacity"
+    ],
+    "presets": [
+      {
+        "name": "Draughtsman",
+        "params": {
+          "Max Speed": 0.8832,
+          "Acceleration": 0.8271,
+          "Pen Settle": 0.06,
+          "Step Size": 0.177,
+          "Corner Angle": 0.4706,
+          "Pens": 4,
+          "Pen Width": 0.1761,
+          "Flow": 0.6,
+          "Palette": "Technical",
+          "Optimise": true,
+          "Chase": false,
+          "Auto Sheet": 0.5963,
+          "Paper": "White",
+          "Show Carriage": false,
+          "Show Travel": false
+        }
+      },
+      {
+        "name": "Watch It Think",
+        "params": {
+          "Max Speed": 0.2373,
+          "Acceleration": 0.3382,
+          "Pen Settle": 0.5,
+          "Step Size": 0.177,
+          "Corner Angle": 0.4706,
+          "Pens": 4,
+          "Pen Width": 0.3187,
+          "Flow": 0.6,
+          "Palette": "Technical",
+          "Optimise": true,
+          "Chase": false,
+          "Auto Sheet": 0.0,
+          "Paper": "Cream",
+          "Show Carriage": true,
+          "Show Travel": true
+        }
+      },
+      {
+        "name": "Stepper Staircase",
+        "params": {
+          "Max Speed": 0.5956,
+          "Acceleration": 0.6962,
+          "Pen Settle": 0.16,
+          "Step Size": 0.7087,
+          "Corner Angle": 0.4706,
+          "Pens": 1,
+          "Pen Width": 0.4,
+          "Flow": 0.6,
+          "Palette": "Black",
+          "Optimise": true,
+          "Chase": false,
+          "Auto Sheet": 0.7178,
+          "Paper": "White",
+          "Show Carriage": true,
+          "Show Travel": false
+        }
+      },
+      {
+        "name": "Neon Markers",
+        "params": {
+          "Max Speed": 0.6736,
+          "Acceleration": 0.6962,
+          "Pen Settle": 0.16,
+          "Step Size": 0.177,
+          "Corner Angle": 0.4706,
+          "Pens": 8,
+          "Pen Width": 0.6198,
+          "Flow": 0.517,
+          "Palette": "Neon",
+          "Optimise": true,
+          "Chase": false,
+          "Auto Sheet": 0.5963,
+          "Paper": "Cream",
+          "Show Carriage": true,
+          "Show Travel": false
+        }
+      },
+      {
+        "name": "Chasing Pen",
+        "params": {
+          "Max Speed": 0.8121,
+          "Acceleration": 0.7728,
+          "Pen Settle": 0.06,
+          "Step Size": 0.177,
+          "Corner Angle": 0.4706,
+          "Pens": 1,
+          "Pen Width": 0.3187,
+          "Flow": 0.6,
+          "Palette": "Black",
+          "Optimise": true,
+          "Chase": true,
+          "Auto Sheet": 0.4037,
+          "Paper": "Ghost",
+          "Show Carriage": true,
+          "Show Travel": false
+        }
+      },
+      {
+        "name": "Heavy Blots",
+        "params": {
+          "Max Speed": 0.4363,
+          "Acceleration": 0.3925,
+          "Pen Settle": 0.3,
+          "Step Size": 0.177,
+          "Corner Angle": 0.0588,
+          "Pens": 4,
+          "Pen Width": 0.3187,
+          "Flow": 0.717,
+          "Palette": "Technical",
+          "Optimise": true,
+          "Chase": false,
+          "Auto Sheet": 0.7178,
+          "Paper": "Cream",
+          "Show Carriage": true,
+          "Show Travel": false
+        }
+      }
+    ]
+  }
+}

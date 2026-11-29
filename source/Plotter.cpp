@@ -1,5 +1,7 @@
 #include "Plotter.h"
 
+#include "ArenaPresets.h"
+
 #include "Controls.h"
 #include "Diag.h"
 #include "Shaders.h"
@@ -56,6 +58,150 @@ constexpr double kMaxFrame = 0.25;
 /// How often an idle machine (a blank clip) asks the tracer again.
 constexpr double kIdleRetrySeconds = 0.25;
 
+/// A draw whose host time moved by less than this is the same instant drawn
+/// again (Resolume's output, preview and thumbnails). More than kMaxRepeats in
+/// a row is not a repeat but a stopped clock, and every draw counts again so
+/// the pen never freezes on a host that stops time. The fleet's numbers.
+constexpr double kRepeatSeconds = 0.0005;
+constexpr int kMaxRepeats       = 8;
+
+/// The host's GL state, saved on the way in and put back on the way out,
+/// whichever way out it is.
+///
+/// Every ffglex `Scoped*` binding clears to 0 on exit rather than restoring
+/// what it found, so v0.1.0 handed the host back program 0, vertex array 0,
+/// array buffer 0, texture 0 on units 0 and 1 and unit 0 active, whatever the
+/// host had bound; on every frame that allocated or tore a sheet off,
+/// `PassBuffer::Clear` left the clear colour at transparent black and the read
+/// framebuffer on the draw one; every frame that traced left the pack
+/// alignment at 1; and an allocation, which binds on the ACTIVE unit, cleared
+/// the host's texture on whatever unit it had active. And it drew its passes
+/// under whatever blending, scissor, depth test and culling it was handed:
+/// every pass blends into its target under a host's blending, the detect
+/// chain and the tracer included, and with those four on 230,387 of the
+/// 230,400 bytes of a 320x180 picture came out different.
+///
+/// So everything this plugin can change is read here and put back in the
+/// destructor; while it draws, blending, scissor, depth test and culling are
+/// off, unit 0 is active (so an allocation binds there, never on the host's
+/// unit), and no pixel buffer is bound -- with a host's pack buffer bound the
+/// readback would write into it, and with an unpack buffer bound every
+/// allocation would read from it. Two texture units, because that is all the
+/// plugin binds, and two interleaved scoped pairs unwind correctly.
+/// `pltest --glstate` is the check; `kPerturbLeakGLState` turns it all off.
+class HostGLState
+{
+public:
+	explicit HostGLState( bool enabled ) : active( enabled )
+	{
+		if( !active )
+			return;
+		glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer );
+		glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer );
+		glGetIntegerv( GL_VIEWPORT, viewport );
+		glGetIntegerv( GL_CURRENT_PROGRAM, &program );
+		glGetIntegerv( GL_VERTEX_ARRAY_BINDING, &vertexArray );
+		glGetIntegerv( GL_ARRAY_BUFFER_BINDING, &arrayBuffer );
+		glGetIntegerv( GL_PIXEL_PACK_BUFFER_BINDING, &packBuffer );
+		glGetIntegerv( GL_PIXEL_UNPACK_BUFFER_BINDING, &unpackBuffer );
+		glGetIntegerv( GL_ACTIVE_TEXTURE, &activeUnit );
+		for( int unit = 0; unit < kUnits; ++unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glGetIntegerv( GL_TEXTURE_BINDING_2D, &texture[ unit ] );
+		}
+		glGetFloatv( GL_COLOR_CLEAR_VALUE, clearColour );
+		glGetIntegerv( GL_BLEND_SRC_RGB, &blendFunc[ 0 ] );
+		glGetIntegerv( GL_BLEND_DST_RGB, &blendFunc[ 1 ] );
+		glGetIntegerv( GL_BLEND_SRC_ALPHA, &blendFunc[ 2 ] );
+		glGetIntegerv( GL_BLEND_DST_ALPHA, &blendFunc[ 3 ] );
+		glGetIntegerv( GL_BLEND_EQUATION_RGB, &blendEquation[ 0 ] );
+		glGetIntegerv( GL_BLEND_EQUATION_ALPHA, &blendEquation[ 1 ] );
+		glGetIntegerv( GL_PACK_ALIGNMENT, &pack[ 0 ] );
+		glGetIntegerv( GL_PACK_ROW_LENGTH, &pack[ 1 ] );
+		glGetIntegerv( GL_PACK_SKIP_PIXELS, &pack[ 2 ] );
+		glGetIntegerv( GL_PACK_SKIP_ROWS, &pack[ 3 ] );
+		blend   = glIsEnabled( GL_BLEND );
+		scissor = glIsEnabled( GL_SCISSOR_TEST );
+		depth   = glIsEnabled( GL_DEPTH_TEST );
+		cull    = glIsEnabled( GL_CULL_FACE );
+
+		glDisable( GL_BLEND );
+		glDisable( GL_SCISSOR_TEST );
+		glDisable( GL_DEPTH_TEST );
+		glDisable( GL_CULL_FACE );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, 0 );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, 0 );
+		glActiveTexture( GL_TEXTURE0 );
+	}
+
+	~HostGLState()
+	{
+		if( !active )
+			return;
+		glBindVertexArray( static_cast< GLuint >( vertexArray ) );
+		glBindBuffer( GL_ARRAY_BUFFER, static_cast< GLuint >( arrayBuffer ) );
+		glBindBuffer( GL_PIXEL_PACK_BUFFER, static_cast< GLuint >( packBuffer ) );
+		glBindBuffer( GL_PIXEL_UNPACK_BUFFER, static_cast< GLuint >( unpackBuffer ) );
+		glUseProgram( static_cast< GLuint >( program ) );
+		for( int unit = kUnits - 1; unit >= 0; --unit )
+		{
+			glActiveTexture( static_cast< GLenum >( GL_TEXTURE0 + unit ) );
+			glBindTexture( GL_TEXTURE_2D, static_cast< GLuint >( texture[ unit ] ) );
+		}
+		glActiveTexture( static_cast< GLenum >( activeUnit ) );
+		glBindFramebuffer( GL_DRAW_FRAMEBUFFER, static_cast< GLuint >( drawFramebuffer ) );
+		glBindFramebuffer( GL_READ_FRAMEBUFFER, static_cast< GLuint >( readFramebuffer ) );
+		glViewport( viewport[ 0 ], viewport[ 1 ], viewport[ 2 ], viewport[ 3 ] );
+		glClearColor( clearColour[ 0 ], clearColour[ 1 ], clearColour[ 2 ], clearColour[ 3 ] );
+		glBlendFuncSeparate( static_cast< GLenum >( blendFunc[ 0 ] ), static_cast< GLenum >( blendFunc[ 1 ] ),
+		                     static_cast< GLenum >( blendFunc[ 2 ] ), static_cast< GLenum >( blendFunc[ 3 ] ) );
+		glBlendEquationSeparate( static_cast< GLenum >( blendEquation[ 0 ] ), static_cast< GLenum >( blendEquation[ 1 ] ) );
+		glPixelStorei( GL_PACK_ALIGNMENT, pack[ 0 ] );
+		glPixelStorei( GL_PACK_ROW_LENGTH, pack[ 1 ] );
+		glPixelStorei( GL_PACK_SKIP_PIXELS, pack[ 2 ] );
+		glPixelStorei( GL_PACK_SKIP_ROWS, pack[ 3 ] );
+		setEnabled( GL_BLEND, blend );
+		setEnabled( GL_SCISSOR_TEST, scissor );
+		setEnabled( GL_DEPTH_TEST, depth );
+		setEnabled( GL_CULL_FACE, cull );
+	}
+
+	HostGLState( const HostGLState& )            = delete;
+	HostGLState& operator=( const HostGLState& ) = delete;
+
+private:
+	static constexpr int kUnits = 2;
+
+	static void setEnabled( GLenum capability, GLboolean on )
+	{
+		if( on )
+			glEnable( capability );
+		else
+			glDisable( capability );
+	}
+
+	bool active;
+	GLint drawFramebuffer    = 0;
+	GLint readFramebuffer    = 0;
+	GLint viewport[ 4 ]      = { 0, 0, 0, 0 };
+	GLint program            = 0;
+	GLint vertexArray        = 0;
+	GLint arrayBuffer        = 0;
+	GLint packBuffer         = 0;
+	GLint unpackBuffer       = 0;
+	GLint activeUnit         = GL_TEXTURE0;
+	GLint texture[ kUnits ]  = {};
+	GLfloat clearColour[ 4 ] = {};
+	GLint blendFunc[ 4 ]     = { GL_ONE, GL_ZERO, GL_ONE, GL_ZERO };
+	GLint blendEquation[ 2 ] = { GL_FUNC_ADD, GL_FUNC_ADD };
+	GLint pack[ 4 ]          = { 4, 0, 0, 0 };
+	GLboolean blend          = GL_FALSE;
+	GLboolean scissor        = GL_FALSE;
+	GLboolean depth          = GL_FALSE;
+	GLboolean cull           = GL_FALSE;
+};
+
 double wallSeconds()
 {
 	using namespace std::chrono;
@@ -66,6 +212,18 @@ double wallSeconds()
 double millisSince( const std::chrono::steady_clock::time_point& since )
 {
 	return std::chrono::duration< double, std::milli >( std::chrono::steady_clock::now() - since ).count();
+}
+} // namespace
+
+namespace
+{
+// The preset installer logs once, from the first constructor in Resolume, which
+// can come before InitGL has opened the log: open it here (idempotent, and
+// mkdir(2) rather than a shell) rather than lose the line.
+void presetLog( const std::string& message )
+{
+	plotter::diag::init();
+	plotter::diag::info( message );
 }
 } // namespace
 
@@ -173,14 +331,27 @@ Plotter::Plotter()
 	for( FFUInt32 i = PT_ABOUT_FIRST; i < PT_COUNT; ++i )
 		SetParamGroup( i, "About" );
 
+	//Nothing on disk here: the log folder is made in InitGL (see Diag.h).
+	//v0.1.0 called diag::init() from this constructor, which spawned a shell
+	//to make the folder -- about 4 ms in a constructor a host needs to take
+	//microseconds, and broken by a quote in the path (`pltest --diag`).
 	FFGLLog::LogToHost( "Created Plotter effect" );
 
-	diag::init();
+	// Resolume's own preset menu: write the bundled presets into its preset
+	// folder before Arena reads it. Once per process; nothing outside Resolume.
+	stoatworks::arena_presets::installBundled( &presetLog );
 }
 
 //---------------------------------------------------------------------------
 FFResult Plotter::InitGL( const FFGLViewportStruct* vp )
 {
+	//The log folder, once per process, and never from the constructor.
+	diag::init();
+
+	//Compiling, and the quad's and the ink's set-up under scoped bindings
+	//that hand back zeros, change the host's state. See HostGLState.
+	const HostGLState host( ( perturb & kPerturbLeakGLState ) == 0 );
+
 	//The GL strings first, and unconditionally: when a shader will not compile
 	//it is almost always the driver or the GL version.
 	diag::info( std::string( "GL vendor=" ) + glStringOrUnknown( GL_VENDOR )
@@ -232,6 +403,11 @@ FFResult Plotter::InitGL( const FFGLViewportStruct* vp )
 	machine.Reset();
 	sheetSeconds = 0.0;
 
+	//Nothing drawn yet in these buffers, so nothing to draw again.
+	haveFrame   = false;
+	lastDrawRaw = -1.0;
+	repeatRun   = 0;
+
 	diag::info( "initialised" );
 
 	//Use base-class init as the success result so it retains the viewport.
@@ -269,7 +445,13 @@ void Plotter::takeWork( int traceWidth, int traceHeight, float aspect, bool chas
 		readback.resize( static_cast< std::size_t >( traceWidth ) * traceHeight * 4 );
 		{
 			ScopedFBOBinding fbo( stableBuffer[ stableCurrent ].GetGLID(), ScopedFBOBinding::RB_REVERT );
+			//Tightly packed, whatever the host's pixel-store state: four bytes
+			//a texel is aligned anyway, but a host's row length or skip would
+			//scatter the rows. The host's values go back with HostGLState.
 			glPixelStorei( GL_PACK_ALIGNMENT, 1 );
+			glPixelStorei( GL_PACK_ROW_LENGTH, 0 );
+			glPixelStorei( GL_PACK_SKIP_PIXELS, 0 );
+			glPixelStorei( GL_PACK_SKIP_ROWS, 0 );
 			glReadPixels( 0, 0, traceWidth, traceHeight, GL_RGBA, GL_UNSIGNED_BYTE, readback.data() );
 		}
 
@@ -330,11 +512,11 @@ FFResult Plotter::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	const int pictureHeight = static_cast< int >( picture.Height );
 	const float aspect      = static_cast< float >( pictureWidth ) / static_cast< float >( pictureHeight );
 
-	//The host's viewport, read before anything of ours changes it.
-	//`ScopedFBOBinding` restores the framebuffer binding and *only* the
-	//framebuffer binding (SDK b1afaf9). Every pass's ResizeViewPort() leaks
-	//into the pass after it, and the composite -- which draws to the host's own
-	//framebuffer -- inherits whatever the last pass left.
+	//The host's state, before anything of ours changes it -- its viewport
+	//among it, which the composite draws into: `ScopedFBOBinding` restores
+	//the framebuffer binding and *only* that (SDK b1afaf9), and every pass's
+	//ResizeViewPort() leaks into the pass after it. See HostGLState.
+	const HostGLState host( ( perturb & kPerturbLeakGLState ) == 0 );
 	GLint hostViewport[ 4 ] = { 0, 0, 0, 0 };
 	glGetIntegerv( GL_VIEWPORT, hostViewport );
 
@@ -342,11 +524,49 @@ FFResult Plotter::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	// Time. Normalise the host's clock to seconds and take the frame delta
 	// from it, clamped. That delta is what the machine advances by.
 	//---------------------------------------------------------------------
-	const double wallNow = wallSeconds();
+	const double wallNow = wallForTest >= 0.0 ? wallForTest : wallSeconds();
 	if( wallStart < 0.0 )
 		wallStart = wallNow;
 
 	const double raw = hostTime;
+
+	//The same instant again (see Plotter.h). Judged on the HOST's clock, raw,
+	//because that is what repeats: in seconds once the unit is known, and
+	//until then as if it were seconds, which is the strict reading (a
+	//millisecond host's repeat moves by exactly nothing either way). Judged
+	//BEFORE the unit vote, which must not see a repeat either: its wall time,
+	//read a moment into the instant, would make the next frame look short.
+	//Nothing steps and no clock moves; the sheet already in the buffers is
+	//composited again, with Paper, Mix and the carriage read live, so a
+	//repeat costs one full-screen pass and never a trace.
+	if( raw >= 0.0 && lastDrawRaw >= 0.0 && haveFrame && !( perturb & kPerturbStepRepeats ) )
+	{
+		const double moved = ( raw - lastDrawRaw ) * ( clockScale != 0.0 ? clockScale : 1.0 );
+		if( moved >= 0.0 && moved < kRepeatSeconds )
+		{
+			if( ++repeatRun <= kMaxRepeats )
+			{
+				composite( hostViewport );
+				return FF_SUCCESS;
+			}
+			//More than kMaxRepeats in a row: the clock has stopped, not
+			//repeated. Fall through and count this draw, as before.
+		}
+		else
+			repeatRun = 0;
+	}
+	if( raw >= 0.0 )
+		lastDrawRaw = raw;
+	haveFrame = false;//until this draw has finished one
+
+	//The frame the unit is settled on steps by the host's own delta in the
+	//unit just decided, not by `now - lastHostTime`: until this frame `now`
+	//was the wall clock, and from it on it is the host's, so their
+	//difference spans two clocks and is no duration at all. v0.1.0 took it,
+	//clamped to kMaxFrame: the pen leapt a quarter of a second of its job a
+	//few frames into every session in Resolume (`pltest --clock`). Negative
+	//while not switching.
+	double switchStep = -1.0;
 	if( clockScale == 0.0 && raw >= 0.0 && lastRawTime >= 0.0 && lastWallTime >= 0.0 )
 	{
 		const double hostDelta = raw - lastRawTime;
@@ -359,7 +579,11 @@ FFResult Plotter::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 			else if( ratio > 100.0 && ratio < 10000.0 )
 				++millisVotes;
 			if( secondsVotes >= kClockVotes || millisVotes >= kClockVotes )
+			{
 				clockScale = millisVotes > secondsVotes ? 0.001 : 1.0;
+				if( !( perturb & kPerturbClockAcrossSwitch ) )
+					switchStep = hostDelta * clockScale;
+			}
 		}
 	}
 	if( raw >= 0.0 )
@@ -368,7 +592,9 @@ FFResult Plotter::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 
 	const double now = ( raw >= 0.0 && clockScale != 0.0 ) ? raw * clockScale : wallNow - wallStart;
 	double frameSeconds = 1.0 / 60.0;
-	if( lastHostTime >= 0.0 )
+	if( switchStep >= 0.0 )
+		frameSeconds = std::clamp( switchStep, kMinFrame, kMaxFrame );
+	else if( lastHostTime >= 0.0 )
 		frameSeconds = std::clamp( now - lastHostTime, kMinFrame, kMaxFrame );
 	lastHostTime = now;
 
@@ -554,44 +780,57 @@ FFResult Plotter::ProcessOpenGL( ProcessOpenGLStruct* pGL )
 	//---------------------------------------------------------------------
 	// 7. Composite, straight to the host's framebuffer.
 	//---------------------------------------------------------------------
-	{
-		glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+	composite( hostViewport );
 
-		ScopedShaderBinding shader( compositeShader.GetGLID() );
-
-		ScopedSamplerActivation sampler0( 0 );
-		Scoped2DTextureBinding copyTexture( copyBuffer.TextureID() );
-		ScopedSamplerActivation sampler1( 1 );
-		Scoped2DTextureBinding paperTexture( ink.TextureID() );
-
-		const Paper paper = static_cast< Paper >( std::clamp( static_cast< int >( std::lround( params[ PT_PAPER ] ) ), 0, kPaperCount - 1 ) );
-		float paperColour[ 3 ];
-		PaperColour( paper, paperColour );
-		const Vec2 carriage = machine.Position();
-		const float* penInk = machine.Ink();
-
-		compositeShader.Set( "CopyTexture", 0 );
-		compositeShader.Set( "PaperTexture", 1 );
-		compositeShader.Set( "PaperMode", static_cast< float >( static_cast< int >( paper ) ) );
-		compositeShader.Set( "PaperColour", paperColour[ 0 ], paperColour[ 1 ], paperColour[ 2 ] );
-		compositeShader.Set( "Ghost", kGhostLevel );
-		compositeShader.Set( "MixAmount", params[ PT_MIX ] );
-		compositeShader.Set( "Aspect", aspect );
-		compositeShader.Set( "ShowCarriage", params[ PT_SHOW_CARRIAGE ] >= 0.5f ? 1.0f : 0.0f );
-		compositeShader.Set( "CarriagePos", carriage.x, carriage.y );
-		compositeShader.Set( "CarriageRadius", kCarriageRadius );
-		compositeShader.Set( "NibSigma", PenWidthFromParam( params[ PT_PEN_WIDTH ] ) );
-		compositeShader.Set( "CarriageInk", penInk[ 0 ], penInk[ 1 ], penInk[ 2 ] );
-		compositeShader.Set( "PenDown", machine.PenDown() ? 1.0f : 0.0f );
-		quad.Draw();
-	}
-
+	haveFrame = true;
 	return FF_SUCCESS;
+}
+
+//---------------------------------------------------------------------------
+// The sheet over the chosen paper, from whatever the buffers hold now. Also
+// the whole of a repeat draw, which is why it reads the buffers and the
+// machine rather than this frame's locals: on a repeat there is no "this
+// frame". The aspect is the sheet's, which is the picture's of the last
+// draw that stepped.
+//---------------------------------------------------------------------------
+void Plotter::composite( const GLint hostViewport[ 4 ] )
+{
+	glViewport( hostViewport[ 0 ], hostViewport[ 1 ], hostViewport[ 2 ], hostViewport[ 3 ] );
+
+	ScopedShaderBinding shader( compositeShader.GetGLID() );
+
+	ScopedSamplerActivation sampler0( 0 );
+	Scoped2DTextureBinding copyTexture( copyBuffer.TextureID() );
+	ScopedSamplerActivation sampler1( 1 );
+	Scoped2DTextureBinding paperTexture( ink.TextureID() );
+
+	const float aspect = ink.Height() > 0 ? static_cast< float >( ink.Width() ) / static_cast< float >( ink.Height() ) : 1.0f;
+	const Paper paper  = static_cast< Paper >( std::clamp( static_cast< int >( std::lround( params[ PT_PAPER ] ) ), 0, kPaperCount - 1 ) );
+	float paperColour[ 3 ];
+	PaperColour( paper, paperColour );
+	const Vec2 carriage = machine.Position();
+	const float* penInk = machine.Ink();
+
+	compositeShader.Set( "CopyTexture", 0 );
+	compositeShader.Set( "PaperTexture", 1 );
+	compositeShader.Set( "PaperMode", static_cast< float >( static_cast< int >( paper ) ) );
+	compositeShader.Set( "PaperColour", paperColour[ 0 ], paperColour[ 1 ], paperColour[ 2 ] );
+	compositeShader.Set( "Ghost", kGhostLevel );
+	compositeShader.Set( "MixAmount", params[ PT_MIX ] );
+	compositeShader.Set( "Aspect", aspect );
+	compositeShader.Set( "ShowCarriage", params[ PT_SHOW_CARRIAGE ] >= 0.5f ? 1.0f : 0.0f );
+	compositeShader.Set( "CarriagePos", carriage.x, carriage.y );
+	compositeShader.Set( "CarriageRadius", kCarriageRadius );
+	compositeShader.Set( "NibSigma", PenWidthFromParam( params[ PT_PEN_WIDTH ] ) );
+	compositeShader.Set( "CarriageInk", penInk[ 0 ], penInk[ 1 ], penInk[ 2 ] );
+	compositeShader.Set( "PenDown", machine.PenDown() ? 1.0f : 0.0f );
+	quad.Draw();
 }
 
 //---------------------------------------------------------------------------
 FFResult Plotter::DeInitGL()
 {
+	const HostGLState host( ( perturb & kPerturbLeakGLState ) == 0 );
 	copyShader.FreeGLResources();
 	edgeShader.FreeGLResources();
 	stabiliseShader.FreeGLResources();
@@ -605,6 +844,7 @@ FFResult Plotter::DeInitGL()
 	ink.DeInitGL();
 
 	historyValid = false;
+	haveFrame    = false;
 	return FF_SUCCESS;
 }
 

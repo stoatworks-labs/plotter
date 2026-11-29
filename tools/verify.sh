@@ -38,7 +38,22 @@
 #               --persist    ink stays; a resize resamples it; New Sheet clears it
 #               --trace      a filled square through the detect passes is one
 #                            closed stroke, and gets drawn
+#               --views      an instant drawn three times, as Resolume draws
+#                            its output, preview and thumbnails, moves nothing
+#                            a draw once does not: pen, ink, timer, tracer
+#               --clock      a millisecond host clock, voted in, steps the pen
+#                            one frame a frame, the change-over frame included
+#               --alpha      Paper Alpha is premultiplied under the carriage;
+#                            the other papers are opaque
+#               --glstate    the host's GL state is handed back after every
+#                            kind of draw, and its blending stays out of the
+#                            picture
 #               --negative   every one of those FAILS on a perturbed plugin
+#   host        --diag: the first constructor touches no disk and the log
+#               folder is made without a shell, quotes and all (a process of
+#               its own: the log opens once per process); and a render with
+#               every instant drawn three times (--repeat 3) is the same PNG,
+#               byte for byte, as one drawn once
 #   pipe        the fleet's --pipe contract: whole frames only, a cue naming
 #               no parameter refused, exit 1 -- not SIGPIPE 141 -- on a failed
 #               render and on a closed stdout, the last proved with `| head -c 1`
@@ -141,7 +156,7 @@ done
 
 for size in 320x180 1280x720; do
 	step "physics at $size"
-	for check in trapezoid ink budget steps pens persist trace negative; do
+	for check in trapezoid ink budget steps pens persist trace views clock alpha glstate negative; do
 		if out=$( "$PLTEST" --$check --size $size 2>&1 ); then
 			pass "pltest --$check: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
 		else
@@ -221,6 +236,29 @@ else
 fi
 rm -f "$raw" "$many" "$cues"
 
+#---------------------------------------------------------------------------
+# What a host does to a plugin that no physics check does. --diag runs alone,
+# because the log is opened once per process and the check needs the first
+# constructor. The once-against-thrice render is --views at the level of the
+# file a user would look at.
+#---------------------------------------------------------------------------
+step "host: the constructor, and three draws an instant"
+if out=$( "$PLTEST" --diag 2>&1 ); then
+	pass "pltest --diag: $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
+else
+	fail "pltest --diag"
+	printf '%s\n' "$out" | sed 's/^/      /'
+fi
+once=$( mktemp ); thrice=$( mktemp )
+if "$PLTEST" --out "$once" --frames 150 >/dev/null 2>&1 \
+   && "$PLTEST" --out "$thrice" --frames 150 --repeat 3 >/dev/null 2>&1 \
+   && cmp -s "$once" "$thrice"; then
+	pass "150 frames drawn three times an instant are the same PNG as drawn once"
+else
+	fail "a render drawn three times an instant differs from one drawn once -- run: $PLTEST --out /tmp/a.png --frames 150 --repeat 3"
+fi
+rm -f "$once" "$thrice"
+
 step "sweep: no control silently dead"
 if out=$( python3 tools/sweep.py --binary "$PLTEST" 2>/dev/null ); then
 	pass "$( printf '%s\n' "$out" | tail -1 )"
@@ -234,7 +272,7 @@ fi
 # resize check failed CI by one ulp), and this is where a check that asserts
 # exactness on this Mac's GPU is found before CI finds it.
 step "software renderer (CI's, at 320x180)"
-for check in trapezoid ink budget steps pens persist trace negative; do
+for check in trapezoid ink budget steps pens persist trace views clock alpha glstate negative; do
 	if out=$( PLTEST_RENDERER=software "$PLTEST" --$check --size 320x180 2>&1 ); then
 		pass "pltest --$check (software): $( printf '%s\n' "$out" | grep -v '^$' | tail -1 )"
 	else
@@ -311,6 +349,22 @@ if [ "$(uname)" = "Darwin" ] && [ -d "$BUNDLE" ]; then
 	else
 		printf '   skipped: oxbow not built at %s\n' "$OXBOW"
 	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Arena presets: the XML compiled into the plugin (presets/arena/**.xml) must be
+# what presets/arena.json says, built by the fleet kit in
+# stoatworks-backend/resolume-presets. The kit lives outside this repo, so a
+# machine without the backend checkout skips the check.
+# ---------------------------------------------------------------------------
+step "Arena presets"
+KIT="${ARENA_PRESETS_KIT:-$HOME/Projects/infrastructure/stoatworks-backend/resolume-presets/arena_presets.py}"
+if [[ ! -f "$KIT" ]]; then
+	printf '   skipped: no kit at %s -- presets/arena/**.xml is UNCHECKED\n' "$KIT"
+elif python3 "$KIT" build . --check >/dev/null 2>&1; then
+	pass "presets/arena/**.xml agrees with presets/arena.json"
+else
+	fail "presets/arena/**.xml is stale: run $KIT build ."
 fi
 
 printf '\n'

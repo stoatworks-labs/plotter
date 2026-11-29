@@ -76,18 +76,28 @@ void PassBuffer::Clear()
 	if( fboID == 0 )
 		return;
 
-	GLint previousFBO           = 0;
+	//Everything this changes goes back: the draw and the read framebuffer
+	//separately (binding GL_FRAMEBUFFER sets both, so restoring one value to
+	//it put the read binding on the draw one), the viewport and the clear
+	//colour, which v0.1.0 left at transparent black for the host.
+	GLint previousDraw          = 0;
+	GLint previousRead          = 0;
 	GLint previousViewport[ 4 ] = { 0, 0, 0, 0 };
-	glGetIntegerv( GL_FRAMEBUFFER_BINDING, &previousFBO );
+	GLfloat previousClear[ 4 ]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+	glGetIntegerv( GL_DRAW_FRAMEBUFFER_BINDING, &previousDraw );
+	glGetIntegerv( GL_READ_FRAMEBUFFER_BINDING, &previousRead );
 	glGetIntegerv( GL_VIEWPORT, previousViewport );
+	glGetFloatv( GL_COLOR_CLEAR_VALUE, previousClear );
 
-	glBindFramebuffer( GL_FRAMEBUFFER, fboID );
+	glBindFramebuffer( GL_DRAW_FRAMEBUFFER, fboID );
 	glViewport( 0, 0, width, height );
 	glClearColor( 0.0f, 0.0f, 0.0f, 0.0f );
 	glClear( GL_COLOR_BUFFER_BIT );
 
-	glBindFramebuffer( GL_FRAMEBUFFER, previousFBO );
+	glBindFramebuffer( GL_DRAW_FRAMEBUFFER, static_cast< GLuint >( previousDraw ) );
+	glBindFramebuffer( GL_READ_FRAMEBUFFER, static_cast< GLuint >( previousRead ) );
 	glViewport( previousViewport[ 0 ], previousViewport[ 1 ], previousViewport[ 2 ], previousViewport[ 3 ] );
+	glClearColor( previousClear[ 0 ], previousClear[ 1 ], previousClear[ 2 ], previousClear[ 3 ] );
 }
 
 void PassBuffer::GenerateMipmaps()

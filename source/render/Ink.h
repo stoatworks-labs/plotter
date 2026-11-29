@@ -22,7 +22,7 @@ namespace plotter
     pen-down time whatever the machine did with the path, which is what
     `pltest --trapezoid` measures the motion by.
 
-    One RGBA16F buffer at picture size, additive, never decayed: ink stays.
+    One RGBA32F buffer at picture size, additive, never decayed: ink stays.
     rgb holds absorbance per channel (a red pen absorbs green and blue), a
     holds the travel density for Show Travel.
 
@@ -31,12 +31,13 @@ namespace plotter
     old sheet is drawn into the new one, bilinearly, before the old one is
     released. `pltest --persist` resizes mid-run and checks.
 
-    Sixteen-bit float rather than thirty-two, as galvo chose it and measured
-    it: a third of a percent of energy for half a millisecond a frame at 4K.
-    A sheet that accumulates for minutes is the case that would change the
-    answer, and a plotter's sheet does; a black line at absorbance 3 is still
-    represented to 0.1% in half floats, and an absorbance past 12 is ink
-    nobody can tell from ink at 8.
+    Thirty-two-bit float, not galvo's sixteen. The blend rounds every add
+    into the buffer's format, and on a sheet that only accumulates --
+    thousands of small deposits into texels already holding a few units --
+    a half float's rounding is a bias, not noise: `--trapezoid` read the
+    pen-down time off a 16F sheet 0.8% low on a long stroke and 2.9% low on a
+    short one, worst where the ink is thickest. 32F reads -0.007%, for 133 MB
+    more at 4K and nothing measurable in `--bench` (AGENTS.md, the first trap).
 */
 class InkRenderer
 {
@@ -69,8 +70,7 @@ public:
 	}
 
 	/// Read the paper back as RGBA floats, bottom row first. For the
-	/// harness: 16-bit float texels come back through the driver's
-	/// conversion, so what is measured is what was stored.
+	/// harness: what is measured is what was stored.
 	bool Read( std::vector< float >& rgba ) const;
 
 	int Width() const
