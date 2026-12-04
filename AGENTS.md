@@ -17,7 +17,7 @@ user guide, a browser demo and a project video.
 **v0.1.1** adds six Arena-native presets (*Arena-native presets*, below) and
 the fixes under "Resolume's habits, found for v0.1.1" in the traps. On macOS
 Resolume has only driven it through its REST API (the presets); v0.1.1 on
-Windows: WINDOWS_PENDING.
+Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 
 Built 2026-09-24 in one session from the fleet's templates and
 `specs/SPEC-plotter.md` with `BRIEF.md` and `BRIEF-ADDENDUM.md`: **galvo** for
@@ -635,7 +635,7 @@ universal build. Old against new, each check run on v0.1.0's code and on this:
   the harness against what Arena does, not watched in Arena. Everything else
   was compiled, rendered and measured offline against the real plugin class in
   a headless CGL context, plus an `oxbow` load.
-- **Windows:** v0.1.0, in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24): the DLL loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
+- **Windows:** v0.1.0, in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24): the DLL loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 - **Seen on footage only through `--pipe`** (a survey of every bundled demo clip
   at the defaults, then the project video at 30 fps). The pace reads right at 30 fps
   on a render; whether it does at 60 fps in a host is a judgement nobody has made.

@@ -35,7 +35,7 @@ starts and ends with a blot; neither is drawn on.*
 > 7.29, and its six presets are listed, each recalls exactly, and each was drawn there as a still
 > on a test picture, never watched moving. The fleet's own test host, `oxbow`, has run it for 120
 > frames.
-> On Windows, in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24), the DLL of v0.1.0 loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
+> On Windows, in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24), the DLL of v0.1.0 loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 > Try it on a spare layer before you put it in a show.
 >
 > This codebase was created with AI assistance, directed and reviewed by a human author.
@@ -405,7 +405,7 @@ the path no longer stops the log being written.
   and its six presets are listed, recalled exactly and drawn as stills on a test picture; nobody
   has watched the pen draw in Arena's window, so the v0.1.1 fixes are proven by the harness, not
   in Resolume. On Windows, see the note at the top of this guide. v0.1.1 on Windows:
-  WINDOWS_PENDING.
+  Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 - **The tracer is a tracer, not a vectoriser** (galvo's limit): on footage it finds short
   disconnected strokes. The trace size is fixed at 320 pixels across, so lines thinner than about
   a 320th of the frame aren't found at all.

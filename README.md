@@ -11,7 +11,7 @@
 > (see [Status](#status)). In Resolume on macOS it's only been driven through Arena's REST API:
 > v0.1.1 loads in Arena 7.29, and its six presets are listed, recalled exactly and drawn there
 > as stills on a test picture, never watched moving. On Windows v0.1.0 ran in Resolume Arena
-> 7.27.1, on software rendering; v0.1.1 on Windows: WINDOWS_PENDING. Check it in your own rig
+> 7.27.1, on software rendering; v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none. Check it in your own rig
 > before you trust it in front of an audience.
 
 A pen plotter drawing the clip, as an FFGL effect for [Resolume](https://resolume.com)
@@ -211,7 +211,7 @@ Apple's software renderer; every tolerance is derived and written down in
 | Render cost | **0.19–0.21 / 0.20–0.22 / 0.53 ms** a frame at 720p / 1080p / 4K as shipped (the tracer runs once a job); **0.73–1.69 / 0.77–2.05 / 1.15 ms** with a trace forced every frame, of which the tracer — readback, trace, plan — is 0.59–1.44 / 0.64–1.72 / 0.98 ms. Ranges over two runs on a shared GPU: the readback stall is what moves. From v0.1.1 a second view of the same instant, as Resolume's preview draws it, costs **0.004 / 0.009 / 0.005 ms** (v0.1.0: 0.125 / 0.136 / 0.482) |
 
 **Not yet done:** in Resolume on macOS it's only been driven through Arena's
-REST API (above); nobody has watched it draw in Arena's window or in a show. On Windows, v0.1.0 in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24): the DLL loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: WINDOWS_PENDING.
+REST API (above); nobody has watched it draw in Arena's window or in a show. On Windows, v0.1.0 in Resolume Arena 7.27.1 (win-lab, Mesa llvmpipe, no GPU, 2026-09-24): the DLL loads from Extra Effects, registers as `SW Plotter` / `PL01` / effect, all 25 host controls match the declaration, it renders, Arena's log stays clean and all 19 controls move the picture: 9 of the fleet gate's 9 checks, in two runs (before and after the tear-off fix). Software rendering says nothing about a GPU or about speed. v0.1.1 on Windows: Arena 7.27.1 on win-lab (Mesa llvmpipe) loaded it with every control as declared and listed and recalled all 6 presets exactly; the gate passed 9 checks and failed none.
 Footage has only been seen through `pltest --pipe` (the project video, on
 Resolume's bundled demo clips): on a dark ground the Source palette is a dark
 pen, because the stroke's colour is sampled at the edge, against the
