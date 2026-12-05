@@ -30,15 +30,15 @@ every stroke starts and ends with a blot. Neither is drawn on: it's what the pen
 
 ## Download
 
-**[v0.1.0](https://github.com/stoatworks-labs/plotter/releases/tag/v0.1.0)** — prebuilt for macOS and Windows. Pick your platform:
+**[v0.1.1](https://github.com/stoatworks-labs/plotter/releases/tag/v0.1.1)** — prebuilt for macOS and Windows. Pick your platform:
 
 <details>
 <summary><b>macOS</b> — Universal (Apple Silicon + Intel)</summary>
 
 | Build | Download | Size |
 | --- | --- | --- |
-| Universal (Apple Silicon + Intel) · .dmg disk image | [`plotter-0.1.0-macos-universal.dmg`](https://github.com/stoatworks-labs/plotter/releases/download/v0.1.0/plotter-0.1.0-macos-universal.dmg) | 258 KB |
-| Universal (Apple Silicon + Intel) · .zip archive | [`plotter-macos-universal.zip`](https://github.com/stoatworks-labs/plotter/releases/latest/download/plotter-macos-universal.zip) | 218 KB |
+| Universal (Apple Silicon + Intel) · .dmg disk image | [`plotter-0.1.1-macos-universal.dmg`](https://github.com/stoatworks-labs/plotter/releases/download/v0.1.1/plotter-0.1.1-macos-universal.dmg) | 301 KB |
+| Universal (Apple Silicon + Intel) · .zip archive | [`plotter-macos-universal.zip`](https://github.com/stoatworks-labs/plotter/releases/latest/download/plotter-macos-universal.zip) | 254 KB |
 
 </details>
 
@@ -47,8 +47,8 @@ every stroke starts and ends with a blot. Neither is drawn on: it's what the pen
 
 | Build | Download | Size |
 | --- | --- | --- |
-| x64 · .exe installer | [`plotter-0.1.0-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/plotter/releases/download/v0.1.0/plotter-0.1.0-windows-x86_64-setup.exe) | 238 KB |
-| x64 · .zip archive | [`plotter-windows-x86_64.zip`](https://github.com/stoatworks-labs/plotter/releases/latest/download/plotter-windows-x86_64.zip) | 133 KB |
+| x64 · .exe installer | [`plotter-0.1.1-windows-x86_64-setup.exe`](https://github.com/stoatworks-labs/plotter/releases/download/v0.1.1/plotter-0.1.1-windows-x86_64-setup.exe) | 284 KB |
+| x64 · .zip archive | [`plotter-windows-x86_64.zip`](https://github.com/stoatworks-labs/plotter/releases/latest/download/plotter-windows-x86_64.zip) | 161 KB |
 
 </details>
 
